@@ -65,3 +65,8 @@ Para probar un partido, pega su informe en el cuadro de texto y abre la pestaña
 - Contorno de la narración negro y nítido (blanco solo si el texto es oscuro).
 - El reloj llega al último minuto de añadido anunciado antes del FINAL (45+X, 90+X y prórroga).
 - Vista 3D: desplegable legible, campo con proporciones reales y nombres discretos de todos los jugadores.
+
+### S36
+- Retroceder 5 jugadas reconstruye el estado exacto (sin goleadores duplicados) y se deshabilita al finalizar.
+- «¡¡¡GOOOOOOL DE [EQUIPO]!!!», tarjetas con texto blanco y en minúscula a mitad de frase.
+- Botón «Vista Dinámica BETA»; sin cursor de texto parpadeante.

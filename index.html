@@ -3070,6 +3070,9 @@
             .player-info-vis { font-size: 8px; max-width: 58px; }
             .pitch-row { gap: 14px; }
         }
+        /* S36: sin cursor de texto parpadeante al hacer clic en textos (los campos editables lo conservan) */
+        body, body * { caret-color: transparent; }
+        input, textarea, select, [contenteditable="true"], [contenteditable=""] { caret-color: auto; }
     </style>
     <link rel="stylesheet" href="campo.css">
 </head>
@@ -3160,7 +3163,7 @@
                 </div>
                 <div id="halftime-score"></div>
                 <div id="period-resume-wrap" hidden><button type="button" id="period-resume" onclick="resumeAfterBreak()"></button></div>
-                <div id="campo-open-wrap"><button type="button" id="campo-open-btn" onclick="openCampoView()" title="Abrir la vista 2D a pantalla completa">Vista 2D <span class="tab-beta">Beta</span></button></div>
+                <div id="campo-open-wrap"><button type="button" id="campo-open-btn" onclick="openCampoView()" title="Abrir la Vista Dinámica a pantalla completa">Vista Dinámica <span class="tab-beta">Beta</span></button></div>
                 <div id="minute"></div>
                 <div id="match-status">
                     <div id="narration"></div>
@@ -4949,7 +4952,7 @@
                             formattedLine = (popupGoal[1] || '') + '¡¡¡GOOOOOOL!!!' + formattedLine.substring(popupGoal[0].length);
                         }
 
-                        div.textContent = stripScoreEllipsis(formattedLine);
+                        div.textContent = cardCase(stripScoreEllipsis(formattedLine));
                         
                         popupNarration.appendChild(div);
                     });
@@ -6053,7 +6056,7 @@
                 document.getElementById('minute').textContent = 'Tanda de penaltis';
             }
             if (marker.kind === 'final') {
-                matchFinished = true; setPossessionLive(false);
+                matchFinished = true; setPossessionLive(false); updateRewindButton();
                 matchStats = extractMatchStats();
                 playerStats = extractPlayerStats();
                 if (document.getElementById('stats-tab').classList.contains('active')) {
@@ -6199,6 +6202,15 @@
             if (next[0] > prev[0] && next[1] === prev[1]) return homeTeamName;
             if (next[1] > prev[1] && next[0] === prev[0]) return awayTeamName;
             return fallback;
+        }
+        // S36: «Tarjeta amarilla/roja» en minúscula salvo al inicio de frase
+        function cardCase(text) {
+            const t = String(text);
+            return t.replace(/Tarjeta (amarilla|roja)/g, (m, c, off) => {
+                const b = t.slice(0, off).trimEnd();
+                const atStart = /^[•.…\s]*$/.test(b) || (/[!?.]$/.test(b) && !/\.\.\.$|…$/.test(b));
+                return atStart ? m : 'tarjeta ' + c;
+            });
         }
         function setNarrationVisible(on) {
             const d = document.getElementById('narration');
@@ -7517,56 +7529,27 @@
                 penaltyPending: penaltyPending,
                 scoreNotes: { ...scoreNotes }
             };
-            rewindStack.push(snapshot);
+            // S36: una sola instantánea por jugada (la pausa de 1 s entre jugadas del mismo minuto reprocesaba la línea)
+            const top = rewindStack[rewindStack.length - 1];
+            if (top && top.lineIndex === snapshot.lineIndex) rewindStack[rewindStack.length - 1] = snapshot;
+            else rewindStack.push(snapshot);
         }
 
         function rewindFivePlays() {
-            if (rewindStack.length < 5) return;
-            isPaused = true;
+            // S36: el estado (goleadores, marcador, eventos, rojas, stats, momentum…) se reconstruye desde cero:
+            // Reiniciar + avance silencioso hasta la jugada destino. Así nada se duplica al volver a marcar.
+            if (rewindStack.length < 5 || matchFinished) return;
             if (timeoutId) clearTimeout(timeoutId);
-            let target = null;
-            for (let i = 0; i < 5; i++) {
-                target = rewindStack.pop();
-            }
-            lineIndex = target.lineIndex;
-            document.getElementById('score').textContent = target.score;
-            document.getElementById('minute').textContent = target.minute;
-            currentHomeStarters = target.homeStarters;
-            currentHomeSubs = target.homeSubs;
-            currentAwayStarters = target.awayStarters;
-            currentAwaySubs = target.awaySubs;
-            redCardedPlayers = new Set(target.redCardedPlayers);
-            subbedInPlayers = new Set(target.subbedInPlayers);
-            subbedOutPlayers = new Set(target.subbedOutPlayers);
-            substitutedPairs = new Set(target.substitutedPairs);
-            subInReasonMap = {...target.subInReasonMap};
-            subOutReasonMap = {...target.subOutReasonMap};
-            currentTeamColor = target.currentTeamColor;
-            recentPlays = [...target.recentPlays];
-            momentumEvents = (target.momentumEvents || []).map(e => ({ ...e }));
-            renderMomentum();
-            currentPlayRawLines = target.currentPlayRawLines;
-            currentPlayFormattedLines = target.currentPlayFormattedLines;
-            currentPlayMinute = target.currentPlayMinute;
-            currentPlayTeam = target.currentPlayTeam;
-            homeTactic = target.homeTactic;
-            awayTactic = target.awayTactic;
-            inShootout = target.inShootout;
-            penaltyScore = target.penaltyScore;
-            penaltyRows = target.penaltyRows.map(r => [...r]);
-            penaltyPending = target.penaltyPending;
-            scoreNotes = { ...target.scoreNotes };
-            document.getElementById('halftime-score').textContent = target.halftimeScoreText;
-            renderPenaltyBoard();
-            updatePossessionBar();
-            updateNarrationColors();
-            if (document.getElementById('lineups-tab').classList.contains('active')) renderLineups();
-            document.getElementById('pauseButton').textContent = 'Reanudar';
+            const target = rewindStack[rewindStack.length - 5];
+            const until = target.lineIndex - 1;
+            isPaused = true;
+            if (until < 0) { resetSimulation(); return; }
+            window.seekSimulationTo(null, null, until);
         }
 
         function updateRewindButton() {
             const btn = document.getElementById('rewindButton');
-            btn.disabled = rewindStack.length < 5;
+            btn.disabled = rewindStack.length < 5 || matchFinished;   // S36: también al finalizar
         }
 
         async function parseAndDisplay(input) {
@@ -8148,7 +8131,7 @@
                         }
                         document.getElementById('minute').textContent = 'Finalizado';
                         document.getElementById('narration').style.display = 'none';
-                        matchFinished = true; setPossessionLive(false);
+                        matchFinished = true; setPossessionLive(false); updateRewindButton();
                         matchStats = extractMatchStats();
                         playerStats = extractPlayerStats();
                         if (document.getElementById('stats-tab').classList.contains('active')) {
@@ -8199,12 +8182,13 @@
                             const scorer = inShootout ? currentTeamColor : scoringTeamAt(lineIndex, currentTeamColor);
                             const rest = cleanLine.substring(goalWord[0].length).trim();
                             pendingGoalRest = rest ? { text: rest, team: scorer, at: lineIndex + 1 } : null;
-                            cleanLine = '¡¡¡GOOOOOOL!!!';
+                            cleanLine = '¡¡¡GOOOOOOL' + (scorer ? ' DE ' + String(scorer).toLocaleUpperCase('es-ES') : '') + '!!!';   // S36
                             narrationDiv.textContent = cleanLine;
                             narrationDiv.className = 'goal-event';
                             lineTeam = scorer;
                             narrHoldMs = 3000;   // S31: el gol se ve al menos 3 s, sea cual sea la velocidad
                         } else {
+                            cleanLine = cardCase(cleanLine);
                             setNarrationText(narrationDiv, cleanLine);
                             narrationDiv.className = '';
                             // S31: color por acción también en penaltis y tanda (el portero con su color); neutras las de marcador/clima
@@ -8214,12 +8198,14 @@
                         applyNarrationStyles();
                         paintNarration(narrationDiv, lineTeam);
                         setNarrationVisible(true);
-                        if (cleanLine.includes('Tarjeta amarilla')) {
+                        if (/tarjeta amarilla/i.test(cleanLine)) {
                             narrationDiv.style.background = '#fbbf24';
-                            narrationDiv.style.color = '#1e293b';
-                        } else if (cleanLine.includes('Tarjeta roja')) {
+                            narrationDiv.style.color = '#ffffff';   // S36: texto blanco, contorno negro
+                            narrationDiv.style.setProperty('--narr-outline', '#000000');
+                        } else if (/tarjeta roja/i.test(cleanLine)) {
                             narrationDiv.style.background = '#ef4444';
                             narrationDiv.style.color = '#ffffff';
+                            narrationDiv.style.setProperty('--narr-outline', '#000000');
                             addScoreboardRed(lastNamedTeam || currentTeamColor);
                         }
                         try { const nm = findPlayerMatches(cleanLine); if (nm.length) { const sd = sideOfPlayer(nm[0].name); if (sd) lastNamedTeam = teamNameOfSide(sd); } } catch (e) {}
@@ -8457,7 +8443,7 @@
                     }
                     document.getElementById('minute').textContent = 'Finalizado';
                     narrationDiv.style.display = 'none';
-                    matchFinished = true; setPossessionLive(false);
+                    matchFinished = true; setPossessionLive(false); updateRewindButton();
                     matchStats = extractMatchStats();
                     playerStats = extractPlayerStats();
                     if (document.getElementById('stats-tab').classList.contains('active')) {

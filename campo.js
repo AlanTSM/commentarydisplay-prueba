@@ -5960,7 +5960,7 @@
                 '<div class="campo-team away"><span id="campo-away-name">Visitante</span><span class="campo-swatch" id="campo-away-swatch"></span></div>' +
             '</div>' +
             '<div class="campo-pitch-box" id="campo-pitch-box">' +
-                '<span class="campo-beta" title="Vista 2D en desarrollo: no es la versión definitiva">Fase Beta</span>' +
+                '<span class="campo-beta" title="Vista Dinámica en desarrollo: no es la versión definitiva">Fase Beta</span>' +
                 '<button type="button" class="campo-resume" id="campo-resume" hidden>Iniciar segunda parte</button>' +
                 '<div class="campo-touch-bar" id="campo-touch-bar" hidden><span class="campo-touch-who"></span><span class="campo-touch-ev" hidden>GOL</span></div>' +
             '</div>' +
