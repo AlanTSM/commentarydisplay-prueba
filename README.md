@@ -70,3 +70,8 @@ Para probar un partido, pega su informe en el cuadro de texto y abre la pestaña
 - Retroceder 5 jugadas reconstruye el estado exacto (sin goleadores duplicados) y se deshabilita al finalizar.
 - «¡¡¡GOOOOOOL DE [EQUIPO]!!!», tarjetas con texto blanco y en minúscula a mitad de frase.
 - Botón «Vista Dinámica BETA»; sin cursor de texto parpadeante.
+
+### S37
+- «Iniciar partido» con «¡ARRANCA EL PARTIDO!» al momento; exclamaciones en tarjetas; «Fueras de juego» en estadísticas (menos es mejor).
+- Gol con artículo («DEL LIVERPOOL», «DE LA JUVENTUS») desde la BD de artículos del foro (marcador hXXX, copia local de respaldo).
+- Acepta los informes en castellano del esms_real t515 y los antiguos.

@@ -742,7 +742,7 @@
             padding: 6px 16px;
             font-size: 13px;
         }
-        /* S33: botón para abrir la Vista 2D (debajo queda «Comenzar partido») */
+        /* S33: botón para abrir la Vista 2D (debajo queda «Iniciar partido») */
         #campo-open-wrap { text-align: center; margin: 2px 0 6px; }
         #campo-open-btn {
             font-size: 11px;
@@ -3111,7 +3111,7 @@
                     <div class="step-icon">
                         <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="white"/></svg>
                     </div>
-                    <div class="step-text">Haz clic en el botón "Comenzar partido" (Puedes realizar ajustes en la configuración, para una visualización más personalizada)</div>
+                    <div class="step-text">Haz clic en el botón "Iniciar partido" (Puedes realizar ajustes en la configuración, para una visualización más personalizada)</div>
                 </div>
             </div>
         </div>
@@ -3818,7 +3818,7 @@
         }
 
         function detectReportFormat(text) {
-            return /Produced from esms_real/i.test(text) || /Minuto de juego\s+\d+\+\d+/.test(text) ||
+            return /(?:Produced from|Generado con) esms_real/i.test(text) || /Minuto de juego\s+\d+\+\d+/.test(text) ||
                    /^\s*(?:Sale|Entra)\s*:/m.test(text) ? 'real' : 'plus';
         }
 
@@ -4298,7 +4298,7 @@
                 if (isNaN(homeVal)) homeVal = 0;
                 if (isNaN(awayVal)) awayVal = 0;
                 
-                const isLowerBetter = (statName === 'Rojas' || statName === 'Amarillas' || statName === 'Faltas');
+                const isLowerBetter = (statName === 'Rojas' || statName === 'Amarillas' || statName === 'Faltas' || statName === 'Fueras de juego');
                 const homeCell = cells[1];
                 const awayCell = cells[2];
                 if (!homeCell || !awayCell) return;
@@ -4368,7 +4368,37 @@
                 }
             }
 
+            // S37: fueras de juego (el informe no los trae): se cuentan en la narración, contra el equipo que ataca.
+            if (stats.length > 0 && !stats.some(st => /fueras? de juego/i.test(st.name))) {
+                const off = countOffsides(lines);
+                const fi = stats.findIndex(st => st.name === 'Faltas');
+                const row = { name: 'Fueras de juego', home: String(off.home), away: String(off.away) };
+                if (fi >= 0) stats.splice(fi + 1, 0, row); else stats.push(row);
+            }
             return stats.length > 0 ? stats : null;
+        }
+        function countOffsides(lines) {
+            const out = { home: 0, away: 0 };
+            let side = null;
+            const strip = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            for (const raw of lines) {
+                if (/estad.?sticas del partido/i.test(raw)) break;
+                const head = raw.match(/^\s*(?:Min\.|Minuto de juego)\s*[\d+]+\s*:\s*(.*)$/);
+                if (head) {
+                    const rest = head[1], al = rest.match(/^\(([^)]+)\)/);
+                    if (al) side = sideOfAlias(al[1].trim());
+                    else {   // formato del foro: «Minuto de juego 43 :Manchester City …»
+                        const names = [['home', homeTeamName], ['away', awayTeamName]].filter(x => x[1]).sort((a, b) => b[1].length - a[1].length);
+                        const hit = names.find(x => rest.startsWith(x[1]));
+                        side = hit ? hit[0] : null;
+                    }
+                }
+                const t = strip(raw);
+                const call = /fuera de juego|bandera|banderin/.test(t) && /(levanta(do)? la bandera|levanta el banderin|senala (el )?fuera de juego|fuera de juego senalado|pita (el )?fuera de juego|anulado por fuera de juego)/.test(t) && !/no levanta/.test(t);
+                const varOff = /fuera de juego|adelantado|posicion ilegal/.test(t) && /(gol anulado|no hay gol|confirma fuera de juego|posicion ilegal)/.test(t);
+                if ((call || varOff) && (side === 'home' || side === 'away')) out[side]++;
+            }
+            return out;
         }
 
         function extractPlayerStats() {
@@ -4378,12 +4408,12 @@
 
             for (let i = 0; i < lines.length; i++) {
                 const line = lines[i].trim();
-                if (line.startsWith('Player Statistics - ')) {
+                if (/^(Player Statistics|Estadísticas de jugadores) - /.test(line)) {
                     if (currentSection) {
                         statsSections.push(currentSection);
                     }
                     currentSection = {
-                        team: line.replace('Player Statistics - ', '').trim(),
+                        team: line.replace(/^(Player Statistics|Estadísticas de jugadores) - /, '').trim(),
                         players: []
                     };
                     i += 2;
@@ -4952,7 +4982,7 @@
                             formattedLine = (popupGoal[1] || '') + '¡¡¡GOOOOOOL!!!' + formattedLine.substring(popupGoal[0].length);
                         }
 
-                        div.textContent = cardCase(stripScoreEllipsis(formattedLine));
+                        div.textContent = cardCase(exclaimCards(stripScoreEllipsis(formattedLine)));
                         
                         popupNarration.appendChild(div);
                     });
@@ -5212,7 +5242,7 @@
                     if (matchStart !== -1) matches.push({ start: matchStart, end: i - 1 });
                     matchStart = i;
                 }
-                if (matchStart !== -1 && (line.includes('ESMS+') || /Produced from esms_real/i.test(line))) {
+                if (matchStart !== -1 && (line.includes('ESMS+') || /(?:Produced from|Generado con) esms_real/i.test(line))) {
                     matches.push({ start: matchStart, end: i });
                     matchStart = -1;
                 }
@@ -5314,7 +5344,7 @@
             document.getElementById('experience-content').style.display = 'none';
             document.getElementById('score').textContent = '0 - 0';
             document.getElementById('halftime-score').textContent = '';
-            document.getElementById('minute').innerHTML = '<button id="startButton" onclick="startSimulation()">Comenzar partido</button>';
+            document.getElementById('minute').innerHTML = '<button id="startButton" onclick="startSimulation()">Iniciar partido</button>';
             document.getElementById('narration').textContent = '';
             document.getElementById('narration').style.background = '#1e1e30';
             document.getElementById('narration').style.color = '#e0e0e0';
@@ -5575,6 +5605,41 @@
                 refereeInfoDiv.innerHTML = refereeHTML(formattedName, customReferee.nationality);
             }
         }
+
+        // S37: BD de artículos de los equipos (el/la), página del foro en formato «Equipo;Artículo» dentro de <pre>.
+        // >>> SUSTITUIR hXXX por la URL definitiva cuando Alan publique la página <<<
+        const ARTICULOS_URL = 'https://www.tusoccermanager.com/hXXX-articulos-equipos';
+        const ARTICULOS_LOCAL = {'Ajax':'el','Arsenal':'el','Aston Villa':'el','Atalanta':'la','Atlético de Madrid':'el','Barcelona':'el','Bayer Leverkusen':'el','Bayern de Múnich':'el','Borussia Dortmund':'el','Chelsea':'el','Inter de Milán':'el','Juventus':'la','Liverpool':'el','Manchester City':'el','Manchester United':'el','Milan':'el','Nápoles':'el','Newcastle United':'el','PSG':'el','RB Leipzig':'el','Real Madrid':'el','Sevilla':'el','Tottenham Hotspur':'el','Villarreal':'el'};   // copia local de respaldo
+        let teamArticles = null;
+        const artKey = t => String(t || '').replace(/_/g, ' ').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        function parseArticles(text) {
+            const out = {};
+            String(text).replace(/<[^>]+>/g, '\n').split('\n').forEach(l => {
+                const m = l.trim().match(/^([^;]+);\s*(el|la|los|las)\s*$/i);
+                if (m && !/^equipo$/i.test(m[1].trim())) out[artKey(m[1])] = m[2].toLowerCase();
+            });
+            return out;
+        }
+        async function fetchArticles() {
+            teamArticles = parseArticles(Object.entries(ARTICULOS_LOCAL).map(([k, v]) => k + ';' + v).join('\n'));
+            if (/hXXX/.test(ARTICULOS_URL)) return;
+            try {
+                const r = await fetch(ARTICULOS_URL);
+                const got = parseArticles(await r.text());
+                if (Object.keys(got).length) teamArticles = Object.assign(teamArticles, got);
+            } catch (e) { console.error('Error fetching articles:', e); }
+        }
+        // «de» + equipo: «del Liverpool», «de la Juventus», sin artículo si no está en la BD; «a» + el = «al».
+        function teamWithPrep(team, prep) {
+            const name = String(team || '').trim();
+            const own = name.match(/^(el|la|los|las)\s+(.+)$/i);   // nombres que ya llevan artículo
+            let art = own ? own[1].toLowerCase() : ((teamArticles || {})[artKey(name)] || '');
+            const base = own ? own[2] : name;
+            if (!art) return prep + ' ' + base;
+            if (art === 'el' && (prep === 'de' || prep === 'a')) return (prep === 'de' ? 'del' : 'al') + ' ' + base;
+            return prep + ' ' + art + ' ' + base;
+        }
+        window.teamWithPrep = teamWithPrep;
 
         async function fetchPrimaryColors() {
             try {
@@ -6204,11 +6269,19 @@
             return fallback;
         }
         // S36: «Tarjeta amarilla/roja» en minúscula salvo al inicio de frase
+        // S37: «Tarjeta amarilla Se la estaba buscando» -> «¡Tarjeta amarilla! Se la estaba buscando» (y parecidas)
+        function exclaimCards(text) {
+            let t = String(text);
+            t = t.replace(/(^|[.!?…]\s+|•\s*)(Tarjeta (?:amarilla|roja)(?: DIRECTA)?|Segunda amarilla|Expulsado|Penalti|Penalty)(?=\s+[A-ZÁÉÍÓÚÑ¿]|\s*$)/g,
+                (m, pre, ex) => pre + '¡' + ex + '!');
+            t = t.replace(/^(\s*)(S[IÍ]), (tarjeta|Tarjeta) (amarilla|roja)\s*$/, (m, sp, si, tj, c) => sp + '¡' + si + ', tarjeta ' + c + '!');
+            return t;
+        }
         function cardCase(text) {
             const t = String(text);
             return t.replace(/Tarjeta (amarilla|roja)/g, (m, c, off) => {
                 const b = t.slice(0, off).trimEnd();
-                const atStart = /^[•.…\s]*$/.test(b) || (/[!?.]$/.test(b) && !/\.\.\.$|…$/.test(b));
+                const atStart = /¡$/.test(b) || /^[•.…¡\s]*$/.test(b) || (/[!?.]$/.test(b) && !/\.\.\.$|…$/.test(b));
                 return atStart ? m : 'tarjeta ' + c;
             });
         }
@@ -6296,8 +6369,8 @@
 
         // Código tras el timestamp del pie: «.HB» = con Home Bonus, «.0» = campo neutral (también «.100» = 100 % de bonus).
         function reportHomeBonusCode() {
-            const m = String(originalNarrationText || '').match(/\d{6,}\.(\w+)\s+Produced from esms_real/i) ||
-                      String(window.__lastReportText || '').match(/\d{6,}\.(\w+)\s+Produced from esms_real/i);
+            const m = String(originalNarrationText || '').match(/\d{6,}\.(\w+)\s+(?:Produced from|Generado con) esms_real/i) ||
+                      String(window.__lastReportText || '').match(/\d{6,}\.(\w+)\s+(?:Produced from|Generado con) esms_real/i);
             return m ? m[1] : null;
         }
         function isNeutralVenue() { return reportHomeBonusCode() === '0'; }
@@ -7570,7 +7643,8 @@
                 fetchFlags(),
                 fetchFaces(),
                 fetchPrimaryColors(),
-                fetchAlternateColors()
+                fetchAlternateColors(),
+                fetchArticles()
             ]);
             inputSection.style.display = 'none';
             inputToggle.innerHTML = '▼';
@@ -7855,7 +7929,7 @@
             document.getElementById('timeline').innerHTML = '';
             
             document.getElementById('score').textContent = `0 - 0`;
-            document.getElementById('minute').innerHTML = '<button id="startButton" onclick="startSimulation()">Comenzar partido</button>';
+            document.getElementById('minute').innerHTML = '<button id="startButton" onclick="startSimulation()">Iniciar partido</button>';
 
             autoAlternateColors();
             output.style.display = 'block';
@@ -8182,13 +8256,13 @@
                             const scorer = inShootout ? currentTeamColor : scoringTeamAt(lineIndex, currentTeamColor);
                             const rest = cleanLine.substring(goalWord[0].length).trim();
                             pendingGoalRest = rest ? { text: rest, team: scorer, at: lineIndex + 1 } : null;
-                            cleanLine = '¡¡¡GOOOOOOL' + (scorer ? ' DE ' + String(scorer).toLocaleUpperCase('es-ES') : '') + '!!!';   // S36
+                            cleanLine = '¡¡¡GOOOOOOL' + (scorer ? ' ' + teamWithPrep(scorer, 'de').toLocaleUpperCase('es-ES') : '') + '!!!';   // S36/S37: «DEL LIVERPOOL», «DE LA JUVENTUS»
                             narrationDiv.textContent = cleanLine;
                             narrationDiv.className = 'goal-event';
                             lineTeam = scorer;
                             narrHoldMs = 3000;   // S31: el gol se ve al menos 3 s, sea cual sea la velocidad
                         } else {
-                            cleanLine = cardCase(cleanLine);
+                            cleanLine = cardCase(exclaimCards(cleanLine));
                             setNarrationText(narrationDiv, cleanLine);
                             narrationDiv.className = '';
                             // S31: color por acción también en penaltis y tanda (el portero con su color); neutras las de marcador/clima
@@ -8216,9 +8290,15 @@
                 }
             }
 
+            // S37: nada más pulsar «Iniciar partido», el recuadro anuncia el arranque
+            if (!campoSeeking) {
+                setNarrationText(narrationDiv, '¡ARRANCA EL PARTIDO!');
+                paintNarration(narrationDiv, null);
+                setNarrationVisible(true);
+            }
             setTimeout(() => {
                 showNextLine();
-            }, campoSeeking ? 0 : 1000);
+            }, campoSeeking ? 0 : 2200);
         }
         
         // Pausa entre partes en la Vista 2D: la narración espera a que el usuario pulse el botón
@@ -8345,7 +8425,7 @@
             document.getElementById('pauseButton').textContent = 'Pausar';
             document.getElementById('score').textContent = '0 - 0';
             resetShootoutState();
-            document.getElementById('minute').innerHTML = '<button id="startButton" onclick="startSimulation()">Comenzar partido</button>';
+            document.getElementById('minute').innerHTML = '<button id="startButton" onclick="startSimulation()">Iniciar partido</button>';
             const narrationDiv = document.getElementById('narration');
             narrationDiv.textContent = '';
             narrationDiv.style.background = '#1e1e30';

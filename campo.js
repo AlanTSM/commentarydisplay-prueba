@@ -5964,7 +5964,7 @@
                 '<button type="button" class="campo-resume" id="campo-resume" hidden>Iniciar segunda parte</button>' +
                 '<div class="campo-touch-bar" id="campo-touch-bar" hidden><span class="campo-touch-who"></span><span class="campo-touch-ev" hidden>GOL</span></div>' +
             '</div>' +
-            '<div class="campo-caption" id="campo-caption">Pega un informe y pulsa «Comenzar partido» para ver el movimiento.</div>' +
+            '<div class="campo-caption" id="campo-caption">Pega un informe y pulsa «Iniciar partido» para ver el movimiento.</div>' +
             '<div class="campo-controls">' +
                 '<button type="button" id="campo-fs" class="campo-fs-btn" title="Ver el campo a pantalla completa (en el móvil, gíralo en horizontal)">Ampliar</button>' +
                 '<label class="campo-view-label" title="Modo de visualización del campo"><select id="campo-view-mode" aria-label="Modo de visualización">' +
