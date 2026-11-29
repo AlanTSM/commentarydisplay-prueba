@@ -5607,8 +5607,8 @@
         }
 
         // S37: BD de artículos de los equipos (el/la), página del foro en formato «Equipo;Artículo» dentro de <pre>.
-        // >>> SUSTITUIR hXXX por la URL definitiva cuando Alan publique la página <<<
-        const ARTICULOS_URL = 'https://www.tusoccermanager.com/hXXX-articulos-equipos';
+        // S37: página publicada por Alan (h189)
+        const ARTICULOS_URL = 'https://www.tusoccermanager.com/h189-articulos-de-los-equipos-narrador-dinamico';
         const ARTICULOS_LOCAL = {'Ajax':'el','Arsenal':'el','Aston Villa':'el','Atalanta':'la','Atlético de Madrid':'el','Barcelona':'el','Bayer Leverkusen':'el','Bayern de Múnich':'el','Borussia Dortmund':'el','Chelsea':'el','Inter de Milán':'el','Juventus':'la','Liverpool':'el','Manchester City':'el','Manchester United':'el','Milan':'el','Nápoles':'el','Newcastle United':'el','PSG':'el','RB Leipzig':'el','Real Madrid':'el','Sevilla':'el','Tottenham Hotspur':'el','Villarreal':'el'};   // copia local de respaldo
         let teamArticles = null;
         const artKey = t => String(t || '').replace(/_/g, ' ').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
