@@ -412,6 +412,12 @@ html.campo-noscroll, html.campo-noscroll body { overflow: hidden; }
     font-family: inherit;
 }
 .campo-view-label select:hover { filter: brightness(1.08); }
+.campo-view-label select { color-scheme: dark; }
+.campo-view-label select option {
+    background: #1e1630;
+    color: #f0eaf8;
+}
+.campo-view-label select option:checked { background: #5a189a; color: #ffffff; }
 .campo-wrap.campo-expanded .campo-view-label select { min-height: 32px; padding: 4px 8px; font-size: 12px; min-width: 148px; }
 
 .campo-wrap:not(.campo-view-stadium) .campo-fig { display: none; }
@@ -426,16 +432,25 @@ html.campo-noscroll, html.campo-noscroll body { overflow: hidden; }
 }
 .campo-wrap.campo-view-stadium .campo-player .campo-name,
 .campo-wrap.campo-view-stadium .campo-ref .campo-name {
-    fill: #fde047;
-    stroke: #111;
-    stroke-width: 3.2;
+    /* S35: todos con nombre, discreto, justo debajo de los pies */
+    fill: #ffffff;
+    fill-opacity: 0.82;
+    stroke: rgba(0,0,0,0.7);
+    stroke-width: 1.6px;
     paint-order: stroke;
-    transform: translateY(-72px);
-    font-size: 11px;
-    display: none;
+    transform: translateY(-15px);
+    font-size: 8.5px !important;
+    font-weight: 600;
 }
 .campo-wrap.campo-view-stadium .campo-player.is-active .campo-name,
-.campo-wrap.campo-view-stadium .campo-player.campo-on-ball .campo-name { display: block; }
+.campo-wrap.campo-view-stadium .campo-player.campo-on-ball .campo-name {
+    fill: #fde047;
+    fill-opacity: 1;
+    stroke: #111;
+    stroke-width: 2.6px;
+    font-size: 10.5px !important;
+    font-weight: 800;
+}
 
 .campo-touch-bar {
     position: absolute;
@@ -471,6 +486,6 @@ html.campo-noscroll, html.campo-noscroll body { overflow: hidden; }
 
 .campo-wrap.campo-view-stadium .campo-pitch-box { background: #12121a; }
 .campo-wrap.campo-view-stadium.campo-expanded .campo-pitch-box svg {
-    width: min(100%, calc((100dvh - 150px) * 1130 / 800));
-    width: min(100%, calc((100vh - 150px) * 1130 / 800));
+    width: min(100%, calc((100dvh - 150px) * 1130 / 680));
+    width: min(100%, calc((100vh - 150px) * 1130 / 680));
 }

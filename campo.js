@@ -264,20 +264,22 @@
 
     function pitchPt(sx, sy) {
         if (viewMode !== 'stadium') return { x: sx, y: sy };
+        // S35: proporciones reales (105 x 68) con cámara elevada: el largo se ve bastante mayor que el fondo.
         var t = (sy - PITCH.y) / PITCH.h;
-        var widthFar = PITCH.w * 0.56;
-        var widthNear = PITCH.w * 1.15;
+        var widthFar = PITCH.w * 0.74;
+        var widthNear = PITCH.w * 1.0;
         var wt = widthFar + (widthNear - widthFar) * t;
-        var midX = 565 + 30;
+        var midX = 565;
         var x0 = (sx - (PITCH.x + PITCH.w / 2)) / (PITCH.w / 2);
-        var yTop = 92, yBot = 705;
-        return { x: midX + x0 * (wt / 2) - 24 * (1 - t), y: yTop + t * (yBot - yTop) };
+        var yTop = 175, yBot = 585;
+        var ty = t > 0 ? Math.pow(t, 1.12) : t;   // escorzo: la mitad lejana se ve algo más corta
+        return { x: midX + x0 * (wt / 2) - 18 * (1 - t), y: yTop + ty * (yBot - yTop) };
     }
 
     function depthScale(y100) {
         if (viewMode !== 'stadium') return 1;
         var t = Math.max(0, Math.min(1, y100 / 100));
-        return 0.72 + 0.42 * t;
+        return 0.8 + 0.3 * t;
     }
 
     function setViewMode(mode) {
@@ -292,7 +294,7 @@
         ensureScenes();
         if (sceneFlat) sceneFlat.style.display = viewMode === 'flat' ? '' : 'none';
         if (sceneStad) sceneStad.style.display = viewMode === 'stadium' ? '' : 'none';
-        svg.setAttribute('viewBox', '0 0 ' + VB.w + ' ' + (viewMode === 'stadium' ? 800 : VB.h));
+        svg.setAttribute('viewBox', '0 0 ' + VB.w + ' ' + (viewMode === 'stadium' ? 680 : VB.h));
         Object.keys(playerState).forEach(function (k) { placePlayerEl(playerState[k]); });
         placeRefEl();
         placeBall();
@@ -315,7 +317,7 @@
         function m(meters) { return meters * scale; }
         function P(sx, sy) { return pitchPt(sx, sy); }
         // gradas / fondo del estadio
-        sceneStad.appendChild(svgEl('rect', { x: 0, y: 0, width: VB.w, height: 800, fill: '#12121a' }));
+        sceneStad.appendChild(svgEl('rect', { x: 0, y: 0, width: VB.w, height: 680, fill: '#12121a' }));
         var stand = [P(x - 80, y - 70), P(x + w + 80, y - 70), P(x + w + 30, y - 8), P(x - 30, y - 8)];
         sceneStad.appendChild(svgEl('polygon', { points: polyPts(stand), fill: '#2a2a38' }));
         var stand2 = [P(x - 70, y - 48), P(x + w + 70, y - 48), P(x + w + 24, y - 8), P(x - 24, y - 8)];

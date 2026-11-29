@@ -1063,8 +1063,10 @@
             animation: cmGoalBlink 0.9s steps(1, end) infinite;
         }
         @keyframes cmGoalBlink {
-            0% { background: var(--gbg, #4a4a4a); color: var(--gfg, #FFD700); }
-            50% { background: var(--gfg, #FFD700); color: var(--gbg, #4a4a4a); }
+            0% { background: var(--gbg, #4a4a4a); color: var(--gfg, #FFD700);
+                 text-shadow: -1px -1px 0 var(--go-a, #000), 1px -1px 0 var(--go-a, #000), -1px 1px 0 var(--go-a, #000), 1px 1px 0 var(--go-a, #000), -1px 0 0 var(--go-a, #000), 1px 0 0 var(--go-a, #000), 0 -1px 0 var(--go-a, #000), 0 1px 0 var(--go-a, #000); }
+            50% { background: var(--gfg, #FFD700); color: var(--gbg, #4a4a4a);
+                 text-shadow: -1px -1px 0 var(--go-b, #fff), 1px -1px 0 var(--go-b, #fff), -1px 1px 0 var(--go-b, #fff), 1px 1px 0 var(--go-b, #fff), -1px 0 0 var(--go-b, #fff), 1px 0 0 var(--go-b, #fff), 0 -1px 0 var(--go-b, #fff), 0 1px 0 var(--go-b, #fff); }
         }
         #narration.filler-minute {
             font-style: italic;
@@ -1072,8 +1074,9 @@
         }
         #narration .narr-text { min-width: 0; }
         #narration .narr-player { font-weight: 800; }
-        #narration, #narration .narr-text, #narration .narr-player {
-            --narr-outline: #ffffff;
+        /* S35: contorno fino y nítido (sin desenfoque). Negro salvo texto oscuro (luminancia < 0,35), entonces blanco. Los spans lo heredan. */
+        #narration {
+            --narr-outline: #000000;
             text-shadow:
                 -1px -1px 0 var(--narr-outline),
                  1px -1px 0 var(--narr-outline),
@@ -3603,6 +3606,34 @@
         let campoSeekUntilLine = null;
         let campoPlaysStarted = 0;
         let lineGateSince = 0;
+        // S35: el reloj llega hasta el último minuto añadido anunciado aunque no haya más jugadas
+        let announcedStoppage = null;   // { base: 90, add: 5 }
+        const STOPPAGE_RE = /(\d+)\s+minutos?\s+de\s+(?:tiempo\s+)?(?:de\s+)?(?:a\S{0,2}adido|descuento|prolongaci)/i;
+        function noteStoppage(rawLine) {
+            const m = String(rawLine || '').match(STOPPAGE_RE) || String(rawLine || '').match(/a\S{0,2}ad(?:ir\S*|e|en)\s+(\d+)\s+minutos?/i);
+            if (!m) return;
+            const mm = String(rawLine).match(/Minuto de juego\s+(\d+)/);
+            const base = mm ? +mm[1] : parseInt(String(currentPlayMinute || '0'), 10);
+            if (base > 0 && +m[1] > 0) announcedStoppage = { base: base, add: +m[1], clock: null };
+        }
+        // Antes de MEDIA PARTE / FINAL / PRÓRROGA / TANDA: sube el reloj minuto a minuto (sin recuadro) hasta base+añadido.
+        function stoppageTick(marker) {
+            const st = announcedStoppage;
+            if (!st || !marker || !/^(half|final|et|etHalf|shootout)$/.test(marker.kind)) return false;
+            const cur = String(st.clock || currentPlayMinute || '0');
+            const cb = parseInt(cur, 10) || 0;
+            const ce = cur.includes('+') ? (parseInt(cur.split('+')[1], 10) || 0) : 0;
+            if (cb < st.base - 15 || cb > st.base) { announcedStoppage = null; return false; }   // anuncio de otra parte
+            const extra = cb === st.base ? ce : 0;
+            if (extra >= st.add) { announcedStoppage = null; return false; }
+            const next = skipEmptyMinutes ? st.add : extra + 1;
+            st.clock = st.base + '+' + next;
+            document.getElementById('minute').textContent = `Minuto ${st.clock}`;
+            setNarrationVisible(false);
+            try { displayEventInRealTime(st.clock); } catch (e) {}
+            timeoutId = setTimeout(showNextLine, nextNarrationDelay());
+            return true;
+        }
         let pendingGoalRest = null;
         let narrHoldMs = 0;   // S29: tras «¡¡¡GOOOOOOL!!!» solo, el resto de la frase va en el siguiente comentario
         let skipSameMinuteGap = false;  // S32: evita repetir la pausa de 1 s al reanudar
@@ -6173,16 +6204,16 @@
             const d = document.getElementById('narration');
             if (d) d.classList.toggle('narration-idle', !on);
         }
-        function narrOutlineColor(bg) {
-            let rgb = (typeof hexToRgbCD === 'function') ? hexToRgbCD(bg) : null;
-            if (!rgb) {
-                const m = String(bg || '').match(/rgba?\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
-                if (m) rgb = [+m[1], +m[2], +m[3]];
-            }
-            if (!rgb) return '#ffffff';
-            const L = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-            return L > 155 ? '#111111' : '#ffffff';
+        // S35: luminancia relativa (WCAG) de un color hex o rgb()
+        function relLuminance(c) {
+            let rgb = (typeof hexToRgbCD === 'function') ? hexToRgbCD(c) : null;
+            if (!rgb) { const m = String(c || '').match(/rgba?\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i); if (m) rgb = [+m[1], +m[2], +m[3]]; }
+            if (!rgb) return 1;
+            const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+            return 0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2]);
         }
+        // Contorno según el color del TEXTO: negro siempre, blanco solo si el texto es oscuro.
+        function narrOutlineColor(textColor) { return relLuminance(textColor) < 0.35 ? '#ffffff' : '#000000'; }
         function paintNarration(div, team) {
             if (team) {
                 const colors = getTeamColors(team);
@@ -6190,12 +6221,16 @@
                 div.style.color = colors.secondary;
                 div.style.setProperty('--gbg', colors.primary);
                 div.style.setProperty('--gfg', colors.secondary);
-                div.style.setProperty('--narr-outline', narrOutlineColor(colors.primary));
+                div.style.setProperty('--go-a', narrOutlineColor(colors.secondary));
+                div.style.setProperty('--go-b', narrOutlineColor(colors.primary));
             } else {
                 div.style.background = '#1e1e30';
                 div.style.color = '#e0e0e0';
-                div.style.setProperty('--narr-outline', '#ffffff');
             }
+            // el color real del texto (los temas pueden forzarlo con CSS)
+            let tc = div.style.color;   // color en línea (el computado puede estar en transición u oculto)
+            if (!tc) { try { tc = getComputedStyle(div).color; } catch (e) {} }
+            div.style.setProperty('--narr-outline', narrOutlineColor(tc));
         }
 
         // S31: comentarios que no son juego (cambios, táctica, instrucciones del mánager, añadido): no cuentan para
@@ -7893,6 +7928,7 @@
             simulationStarted = true;
             campoPlaysStarted = 0;
             periodBreaks = 0;
+            announcedStoppage = null;
             pendingGoalRest = null;
             lastNamedTeam = null;
             clearScorers();
@@ -7968,6 +8004,28 @@
                 if (lineIndex < narrationLines.length) {
                     const line = narrationLines[lineIndex];
                     const rawLine = originalNarrationLines[lineIndex];
+                    if (campoSeekUntil == null && campoSeekPlayIndex == null && campoSeekUntilLine == null) {
+                        const stMk = parseMarker(line);
+                        if (stMk && stoppageTick(stMk)) return;
+                        if (stMk) announcedStoppage = null;
+                    }
+                    if (rawLine && rawLine.includes('Minuto de juego')) {
+                        noteStoppage(rawLine);
+                        const st = announcedStoppage, im = rawLine.match(/Minuto de juego\s+(\d+)\+(\d+)/);
+                        if (st && im && !skipEmptyMinutes && +im[1] === st.base &&
+                            campoSeekUntil == null && campoSeekPlayIndex == null && campoSeekUntilLine == null) {
+                            const cur = String(st.clock || currentPlayMinute || '0');
+                            const ce = (parseInt(cur, 10) === st.base && cur.includes('+')) ? (parseInt(cur.split('+')[1], 10) || 0) : (parseInt(cur, 10) === st.base ? 0 : -1);
+                            if (ce >= 0 && +im[2] > ce + 1) {
+                                st.clock = st.base + '+' + (ce + 1);
+                                document.getElementById('minute').textContent = `Minuto ${st.clock}`;
+                                setNarrationVisible(false);
+                                try { displayEventInRealTime(st.clock); } catch (e) {}
+                                timeoutId = setTimeout(showNextLine, nextNarrationDelay());
+                                return;
+                            }
+                        }
+                    }
                     if (line.trim() === '---') {
                         lineIndex++;
                         timeoutId = setTimeout(showNextLine, nextNarrationDelay());
@@ -8010,6 +8068,7 @@
                         const minMatch = rawLine.match(/Minuto de juego\s+(\d+(?:\+\d+)?)/);
                         if (minMatch) {
                             currentPlayMinute = minMatch[1];
+                            if (announcedStoppage) announcedStoppage.clock = null;
                             document.getElementById('minute').textContent = `Minuto ${currentPlayMinute}`;
                             displayEventInRealTime(currentPlayMinute);
                         }
@@ -8238,6 +8297,7 @@
             campoSeekPlayIndex = null;
             campoSeekUntilLine = null;
             pendingGoalRest = null;
+            announcedStoppage = null;
             periodBreaks = 0;
             prevHomeGoals = 0;
             prevAwayGoals = 0;

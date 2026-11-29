@@ -60,3 +60,8 @@ Para probar un partido, pega su informe en el cuadro de texto y abre la pestaña
 - Las líneas de resultado en el recuadro ya no llevan los tres puntos finales («RB Leipzig 0-3 PSG»).
 - Los botones «Reanudar», «Reiniciar», «Retroceder 5 jugadas» e «Ir al final» tienen un diseño unificado, al estilo de un videojuego actual.
 - El texto del recuadro de narración lleva un contorno fino negro o blanco, según el color de fondo, para leerse con claridad.
+
+### S35
+- Contorno de la narración negro y nítido (blanco solo si el texto es oscuro).
+- El reloj llega al último minuto de añadido anunciado antes del FINAL (45+X, 90+X y prórroga).
+- Vista 3D: desplegable legible, campo con proporciones reales y nombres discretos de todos los jugadores.
