@@ -2526,6 +2526,16 @@
         if (simulating && (ph.kickPass || ph.kickoff) && nodes.length >= 2 && nodes[1].who && Math.abs(path[0].x - 50) < 0.5 && Math.abs(path[0].y - 50) < 0.5) {
             // Saque de centro: el balón en el centro, el que saca lo toca atrás a un compañero (sin conducir).
             acts = [{ type: 'koPass', taker: nodes[0].who, mate: nodes[1].who, pt: nodes[1].pt }];
+            // S39: el saque de centro siempre va hacia atrás; si el plan pide un compañero adelantado, se toca atrás a otro.
+            var kst0 = playerState[nodes[0].who];
+            if (kst0) {
+                var kd0 = kst0.side === 'home' ? 1 : -1;
+                if ((nodes[1].pt.x - 50) * kd0 > -2) {
+                    var bm = null, bd = 1e9;
+                    sideKeys(kst0.side, true).forEach(function (k) { var st = playerState[k]; if (k === nodes[0].who || st.leaving || (st.x - 50) * kd0 > -3) return; var dd = mDist(st.x, st.y, 50 - kd0 * 9, 50); if (dd < bd) { bd = dd; bm = k; } });
+                    if (bm) acts[0] = { type: 'koPass', taker: nodes[0].who, mate: bm, pt: { x: playerState[bm].x, y: playerState[bm].y } };
+                }
+            }
             for (var j = 2; j < nodes.length; j++) {
                 if (nodes[j].who) acts.push({ type: 'pass', to: nodes[j].who, pt: nodes[j].pt, lofted: mDist(nodes[j - 1].pt.x, nodes[j - 1].pt.y, nodes[j].pt.x, nodes[j].pt.y) > 26 });
                 else acts.push({ type: 'kick', pt: nodes[j].pt, lofted: false });
@@ -2623,6 +2633,12 @@
             tk.tx = tk.hx = 50 + (tk.side === 'home' ? -0.5 : 0.5); tk.ty = tk.hy = 50; tk.pend = null;
             var koLate = !!(motor.phase && motor.phase.late);   // saque de centro que se arrastra de la jugada anterior: sin esperas largas
             tk.spd = Math.max(tk.spd || 0, koLate ? 7 : 5);
+            // S39: antes del saque nadie (salvo el que saca) pisa el campo contrario.
+            Object.keys(playerState).forEach(function (k) {
+                var st = playerState[k]; if (k === a.taker || st.leaving) return;
+                var dk = st.side === 'home' ? 1 : -1;
+                if ((st.x - 50) * dk > -1.2 || (st.tx - 50) * dk > -1.2) { st.tx = st.hx = 50 - dk * 4; st.pend = null; st.spd = Math.max(st.spd || 0, 4); }
+            });
             // Los rivales, fuera del círculo central antes de sacar.
             var oppIn = false;
             sideKeys(tk.side === 'home' ? 'away' : 'home', true).forEach(function (k) {
@@ -4203,7 +4219,7 @@
                 setMoverTarget(playerState[k], tx, ty, 1.3, { involved: true });
                 r.wallT.push({ k: k, x: tx, y: ty });
             });
-            r.wall = defs; r.wallAt = { x: wx, y: wy };
+            r.wall = defs; r.wallAt = { x: wx, y: wy }; r.wallDir = { px: px, py: py, gap: wGap, n: defs.length }; r.wallSlot = {};
             var gk = gkOf(opp);
             if (gk) setMoverTarget(playerState[gk], gx === 100 ? 99 : 1, clamp(50 + (r.spot.y - 50) * 0.12, 46, 54), 1.2, { involved: true });
             // atacantes esperando el rechace en el área
@@ -4436,9 +4452,27 @@
     function spreadNearWall(r) {
         var need = 4.0 * sepFactor(), any = false;
         var ks = Object.keys(playerState).filter(function (k) { var st = playerState[k]; return !st.leaving && k !== r.taker && mDist(st.x, st.y, r.wallAt.x, r.wallAt.y) < 16; });
+        // S39: quien se pega a la barrera se pone a su lado, en la misma línea (como en un partido real), con su hueco fijo.
+        if (r.wallDir && r.wallSlot) {
+            var D = r.wallDir, used = Object.keys(r.wallSlot).length;
+            ks.forEach(function (k) {
+                var st = playerState[k];
+                if (r.wall.indexOf(k) >= 0 || st.pos === 'GK' || r.wallSlot[k] != null || used >= 4) return;
+                if (!r.wallT.some(function (w) { return mDist(st.x, st.y, w.x, w.y) < need; })) return;
+                var side = ((st.x - r.wallAt.x) * M_X * D.px + (st.y - r.wallAt.y) * M_Y * D.py) >= 0 ? 1 : -1;
+                var taken = Object.keys(r.wallSlot).filter(function (q) { return Math.sign(r.wallSlot[q]) === side; }).length;
+                r.wallSlot[k] = side * ((D.n - 1) / 2 + 1 + taken); used++;
+            });
+            Object.keys(r.wallSlot).forEach(function (k) {
+                var o = playerState[k]; if (!o || o.leaving) return;
+                var off = r.wallSlot[k] * D.gap, nx = clamp(r.wallAt.x + D.px * off / M_X, 0.5, 99.5), ny = clamp(r.wallAt.y + D.py * off / M_Y, 2, 98);
+                if (mDist(o.tx, o.ty, nx, ny) > 0.3) { o.tx = o.hx = nx; o.ty = o.hy = ny; o.pend = null; o.spd = Math.max(o.spd || 0, 3); any = true; }
+                if (r.shapeT) r.shapeT.forEach(function (w) { if (w.k === k) { w.x = nx; w.y = ny; } });
+            });
+        }
         for (var i = 0; i < ks.length; i++) for (var j = i + 1; j < ks.length; j++) {
             var a = playerState[ks[i]], b = playerState[ks[j]];
-            var inA = r.wall.indexOf(ks[i]) >= 0, inB = r.wall.indexOf(ks[j]) >= 0;
+            var inA = r.wall.indexOf(ks[i]) >= 0 || (r.wallSlot && r.wallSlot[ks[i]] != null), inB = r.wall.indexOf(ks[j]) >= 0 || (r.wallSlot && r.wallSlot[ks[j]] != null);
             if (inA && inB) continue;
             var d = mDist(a.x, a.y, b.x, b.y);
             if (d >= need) continue;
@@ -4839,7 +4873,10 @@
         if (!phases.length) return;
         // Jugada sin detalle: a veces empieza con un saque de banda que pone el balón donde arranca.
         var q0 = (phases[0].ballPath || [])[0];
-        if (play.kind === 'play' && q0 && !phases[0].setPiece && simSegT >= 3.9 && rng() < 0.6) {
+        simSinceOut++;
+        // S39: no se encadena un saque de banda «opcional» si la jugada anterior ya acabó fuera o hubo uno hace muy poco.
+        if (play.kind === 'play' && q0 && !phases[0].setPiece && simSegT >= 3.9 && simSinceOut > 2 && rng() < 0.6) {
+            simSinceOut = 0;
             var tdir = attack === 'home' ? 1 : -1, ty = q0.y < 50 ? 0 : (q0.y > 50 ? 100 : (rng() < 0.5 ? 0 : 100));
             phases[0].setPiece = { type: 'throw', side: attack, spot: { x: clamp(q0.x - tdir * (4 + rng() * 6), 4, 96), y: ty }, kick: { x: q0.x, y: q0.y, kind: 'lofted' }, optional: true };
             phases[0].ms = Math.max(phases[0].ms || 700, 2200);
@@ -4849,15 +4886,16 @@
         if (!e || e.kind) return;
         // Si la jugada siguiente empieza con su propia falta o reanudación, este balón no se va fuera (no se encadenan dos).
         if (/^(foul|yellow|red|penalty|corner|throwin|goalkick|offside|freekick)$/.test(simNextKind || '')) return;
+        if (simSinceOut < 2) return; // tampoco dos balones fuera seguidos
         var dir = attack === 'home' ? 1 : -1;
         if (play.kind === 'clearance' && rng() < 0.7) {
-            lp.push({ x: clamp(e.x + dir * (6 + rng() * 8), 3, 97), y: e.y < 50 ? -3 : 103, kind: 'lofted' });
+            lp.push({ x: clamp(e.x + dir * (6 + rng() * 8), 3, 97), y: e.y < 50 ? -3 : 103, kind: 'lofted' }); simSinceOut = 0;
         } else if (play.kind === 'wing' && rng() < 0.35 && (e.y < 18 || e.y > 82)) {
-            lp.push({ x: clamp(e.x + dir * 6, 3, 97), y: e.y < 50 ? -2.5 : 102.5, kind: 'ground' });
+            lp.push({ x: clamp(e.x + dir * 6, 3, 97), y: e.y < 50 ? -2.5 : 102.5, kind: 'ground' }); simSinceOut = 0;
         } else if ((play.kind === 'play' || play.kind === 'counter') && rng() < 0.6) {
             // Pase largo que se va por la banda: saque de banda para el rival.
             var wy = e.y < 50 ? -2.5 : 102.5;
-            lp.push({ x: clamp(e.x + dir * (8 + rng() * 10), 6, 94), y: wy, kind: rng() < 0.5 ? 'lofted' : 'ground' });
+            lp.push({ x: clamp(e.x + dir * (8 + rng() * 10), 6, 94), y: wy, kind: rng() < 0.5 ? 'lofted' : 'ground' }); simSinceOut = 0;
         }
     }
 
@@ -4871,7 +4909,7 @@
         simStaff.forEach(function (o) { if (o.on) mirrorObj(o); });
     }
 
-    var simLeavers = {}, simStaff = [], simScene = null, simFlipped = false;
+    var simLeavers = {}, simStaff = [], simScene = null, simFlipped = false, simSinceOut = 9;
 
     function simLogOfVis(vx, vy) { return simFlipped ? { x: 100 - vx, y: 100 - vy } : { x: vx, y: vy }; }
     function simVisOf(x, y) { return simFlipped ? { x: 100 - x, y: 100 - y } : { x: x, y: y }; }
@@ -5092,7 +5130,7 @@
         var segs = [];
         // Guardar el estado vivo y simular en un mundo aparte.
         var saved = { playerState: playerState, ball: ball, refState: refState, motor: motor, ends: ends.flipped };
-        simulating = true; simClock = 0; simSeed = 12345; simLeavers = {}; simScene = null; simFlipped = false;
+        simulating = true; simClock = 0; simSeed = 12345; simLeavers = {}; simScene = null; simFlipped = false; simSinceOut = 9;
         simDbg = []; simJerks = []; simFrameBounce = false; simScoreSide = { home: 0, away: 0 }; simPlayMin = ''; tl0Got = -1; simRestart = null; simEvents = []; simNs = 0; simGoalPlay = false; simAttackSide = 'home'; simExiting = false; simInitAR();
         simStaff = [{ on: false, x: 0, y: 0, vx: 0, vy: 0, spd: 5 }, { on: false, x: 0, y: 0, vx: 0, vy: 0, spd: 5 }, { on: false, x: 0, y: 0, vx: 0, vy: 0, spd: 2 }];
         var ns = 0;
