@@ -232,8 +232,8 @@
     box-shadow: none;
 }
 .campo-wrap.campo-expanded .campo-pitch-box svg {
-    width: min(100%, calc((100dvh - 150px) * 1130 / 752));
-    width: min(100%, calc((100vh - 150px) * 1130 / 752));
+    width: min(100%, calc((100dvh - 150px) * 1130 / 790));
+    width: min(100%, calc((100vh - 150px) * 1130 / 790));
     margin: 0 auto;
 }
 html.campo-noscroll, html.campo-noscroll body { overflow: hidden; }
@@ -287,7 +287,7 @@ html.campo-noscroll, html.campo-noscroll body { overflow: hidden; }
     .campo-wrap.campo-expanded .campo-score { font-size: 16px; padding: 1px 10px; }
     .campo-wrap.campo-expanded .campo-controls button { min-height: 32px; padding: 4px 10px; }
     .campo-wrap.campo-expanded .campo-pitch-box svg {
-        width: min(100%, calc((100vh - 118px) * 1130 / 752));
+        width: min(100%, calc((100vh - 118px) * 1130 / 790));
     }
 }
 
@@ -489,3 +489,16 @@ html.campo-noscroll, html.campo-noscroll body { overflow: hidden; }
     width: min(100%, calc((100dvh - 150px) * 1130 / 680));
     width: min(100%, calc((100vh - 150px) * 1130 / 680));
 }
+
+/* S43: botón de reiniciar la repetición (flecha circular) y deslizador limitado a la jugada del gol */
+.campo-controls button.campo-replay-restart { min-width: 40px; width: 40px; padding: 6px; display: inline-flex; align-items: center; justify-content: center; }
+.campo-controls button.campo-replay-restart[hidden] { display: none; }
+.campo-slider.is-replay { accent-color: #2ecc71; }
+/* S43: público de la vista 3D: se levanta y salta con el gol de su equipo; las banderas ondean */
+.campo-crowd-seg { transform-box: fill-box; }
+.campo-crowd.cheer-home .campo-crowd-home, .campo-crowd.cheer-away .campo-crowd-away { animation: campo-cheer 0.55s ease-in-out 7 alternate; animation-delay: var(--cd, 0s); }
+@keyframes campo-cheer { 0% { transform: translateY(0); } 100% { transform: translateY(-5px); } }
+.campo-crowd-flag { transform-box: fill-box; transform-origin: 0% 100%; animation: campo-flag 1.6s ease-in-out infinite alternate; animation-delay: var(--cd, 0s); }
+.campo-crowd.cheer-home .campo-crowd-flag.home, .campo-crowd.cheer-away .campo-crowd-flag.away { animation-duration: 0.35s; }
+@keyframes campo-flag { 0% { transform: skewY(-6deg) scaleX(0.92); } 100% { transform: skewY(6deg) scaleX(1); } }
+@media (prefers-reduced-motion: reduce) { .campo-crowd * { animation: none !important; } }

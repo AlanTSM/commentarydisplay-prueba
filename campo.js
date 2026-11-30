@@ -252,7 +252,7 @@
 
     var viewMode = 'flat';   // 'flat' | 'stadium'  (S34: Vista clásica 2D / Vista 3D Estadio)
     var sceneFlat = null, sceneStad = null;
-    var VB = { w: 1130, h: 752 };
+    var VB = { w: 1130, h: 790 };   // S43: +38 abajo para los banquillos, fuera del césped
 
     function toSvg(x, y) {
         var p = {
@@ -321,7 +321,13 @@
         var stand = [P(x - 80, y - 70), P(x + w + 80, y - 70), P(x + w + 30, y - 8), P(x - 30, y - 8)];
         sceneStad.appendChild(svgEl('polygon', { points: polyPts(stand), fill: '#2a2a38' }));
         var stand2 = [P(x - 70, y - 48), P(x + w + 70, y - 48), P(x + w + 24, y - 8), P(x - 24, y - 8)];
+        // S43: grada alta (más filas de público) detrás de la grada baja.
+        var standHi = [P(x - 110, y - 196), P(x + w + 110, y - 196), P(x + w + 80, y - 70), P(x - 80, y - 70)];
+        sceneStad.insertBefore(svgEl('polygon', { points: polyPts(standHi), fill: '#232331' }), sceneStad.lastChild);
         sceneStad.appendChild(svgEl('polygon', { points: polyPts(stand2), fill: '#1c1c28' }));
+        crowdHost = svgEl('g', { 'class': 'campo-crowd' });
+        sceneStad.appendChild(crowdHost);
+        crowdSig = '';
         // césped a franjas (bandas a lo largo del campo)
         var nStr = 14, sw = w / nStr;
         var i, pal = ['#1a7a3c', '#176f36'];
@@ -478,6 +484,73 @@
         // insert stadium scene behind players
         if (playersLayer && playersLayer.parentNode === svg) svg.insertBefore(sceneStad, playersLayer);
         else svg.appendChild(sceneStad);
+        if (data()) drawCrowd(data());
+    }
+
+    /* ---- S43: público en la grada de la vista 3D ----
+       Geometría mínima: cada tramo de fila es un <g> con un <path> por color (cuerpos) y otro para las cabezas, así que
+       ~1.800 espectadores cuestan unos cientos de nodos. Con el gol, los tramos de la afición que celebra se levantan y
+       saltan (animación CSS con retardos distintos) y sus banderas ondean más rápido. Sin bonus de campo (HB 0): mitad y mitad. */
+    var crowdHost = null, crowdSig = '', crowdTimer = null;
+    function drawCrowd(d) {
+        if (!crowdHost || !d) return;
+        var ch = teamColorsOf('home', d), ca = teamColorsOf('away', d);
+        var sig = [ch.primary, ch.secondary, ca.primary, ca.secondary, d.homeTeam, d.awayTeam].join('|');
+        if (sig === crowdSig) return;   // (se llama en cada fotograma: solo se recalcula si cambia el partido)
+        var neutral = typeof window.isNeutralVenue === 'function' && window.isNeutralVenue();
+        crowdSig = sig;
+        crowdHost.innerHTML = '';
+        var x = PITCH.x, y = PITCH.y, w = PITCH.w;
+        var seed = 7;
+        function rnd() { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; }
+        var COL = { home: [ch.primary, ch.primary, ch.primary, ch.secondary], away: [ca.primary, ca.primary, ca.primary, ca.secondary] };
+        var SKIN = ['#e8c39e', '#c68e5f', '#8d5a3a'];
+        var ROWS = 14, SEGS = 10, x0 = x - 60, x1 = x + w + 60, step = 9;
+        for (var r = 0; r < ROWS; r++) {
+            var sy = y - 14 - r * 12 - (r >= 5 ? 14 : 0);   // hueco del pasillo entre grada baja y alta
+            var segs = {};
+            for (var sx = x0 + (r % 2) * step / 2; sx <= x1; sx += step) {
+                if (rnd() < 0.07) continue;                 // algún asiento vacío
+                var frac = (sx - x0) / (x1 - x0), sg = Math.min(SEGS - 1, Math.floor(frac * SEGS));
+                var team = neutral ? (rnd() < 0.5 ? 'home' : 'away') : (frac > 0.84 ? (rnd() < 0.85 ? 'away' : 'home') : (rnd() < 0.94 ? 'home' : 'away'));
+                var key = sg + team;
+                var o = segs[key] || (segs[key] = { team: team, cols: {}, heads: {} });
+                var p = pitchPt(sx + (rnd() - 0.5) * 2, sy), sc = Math.max(0.55, Math.min(1.1, (p.y - 40) / 160 * 0.55 + 0.45));
+                var bw = 5 * sc, bh = 6 * sc, hs = 3.2 * sc;
+                var col = COL[team][Math.floor(rnd() * 4)], skin = SKIN[Math.floor(rnd() * 3)];
+                o.cols[col] = (o.cols[col] || '') + 'M' + (p.x - bw / 2).toFixed(1) + ' ' + (p.y - bh).toFixed(1) + 'h' + bw.toFixed(1) + 'v' + bh.toFixed(1) + 'h' + (-bw).toFixed(1) + 'z';
+                o.heads[skin] = (o.heads[skin] || '') + 'M' + (p.x - hs / 2).toFixed(1) + ' ' + (p.y - bh - hs - 0.4).toFixed(1) + 'h' + hs.toFixed(1) + 'v' + hs.toFixed(1) + 'h' + (-hs).toFixed(1) + 'z';
+            }
+            Object.keys(segs).forEach(function (k) {
+                var o = segs[k];
+                var g = svgEl('g', { 'class': 'campo-crowd-seg campo-crowd-' + o.team, style: '--cd:' + (rnd() * 0.35).toFixed(2) + 's' });
+                Object.keys(o.cols).forEach(function (c) { g.appendChild(svgEl('path', { d: o.cols[c], fill: c })); });
+                Object.keys(o.heads).forEach(function (c) { g.appendChild(svgEl('path', { d: o.heads[c], fill: c })); });
+                crowdHost.appendChild(g);
+            });
+        }
+        // Banderas en las primeras filas.
+        for (var f = 0; f < 14; f++) {
+            var fx = x0 + 40 + rnd() * (x1 - x0 - 80), fr = Math.floor(rnd() * 4);
+            var ffrac = (fx - x0) / (x1 - x0);
+            var ft = neutral ? (f % 2 ? 'away' : 'home') : (ffrac > 0.84 ? 'away' : 'home');
+            var fp = pitchPt(fx, y - 14 - fr * 12), fc = ft === 'home' ? ch : ca;
+            var fl = svgEl('g', { 'class': 'campo-crowd-flag ' + ft, style: '--cd:' + (rnd() * 1.2).toFixed(2) + 's' });
+            fl.appendChild(svgEl('line', { x1: fp.x, y1: fp.y - 5, x2: fp.x, y2: fp.y - 22, stroke: '#ccc', 'stroke-width': 1 }));
+            fl.appendChild(svgEl('rect', { x: fp.x, y: fp.y - 22, width: 13, height: 4.5, fill: fc.primary }));
+            fl.appendChild(svgEl('rect', { x: fp.x, y: fp.y - 17.5, width: 13, height: 4.5, fill: fc.secondary || '#fff' }));
+            crowdHost.appendChild(fl);
+        }
+    }
+    function crowdCheer(side) {
+        if (!crowdHost) return;
+        var cls = side === 'away' ? 'cheer-away' : 'cheer-home';
+        crowdHost.classList.remove('cheer-home', 'cheer-away');
+        void crowdHost.getBBox;
+        if (crowdHost.getBoundingClientRect) crowdHost.getBoundingClientRect();
+        crowdHost.classList.add(cls);
+        clearTimeout(crowdTimer);
+        crowdTimer = setTimeout(function () { crowdHost && crowdHost.classList.remove(cls); }, 4300);
     }
 
     function sortActors() {
@@ -1052,7 +1125,7 @@
     }
 
     function drawPitch() {
-        var vbW = 1130, vbH = 752;
+        var vbW = 1130, vbH = VB.h;
         svg = svgEl('svg', { viewBox: '0 0 ' + vbW + ' ' + vbH, role: 'img', 'aria-label': 'Campo de fútbol' });
         var defs = svgEl('defs', {});
         defs.innerHTML =
@@ -1071,6 +1144,10 @@
 
         var bg = svgEl('rect', { x: 0, y: 0, width: vbW, height: vbH, fill: '#0b3b1c' });
         sceneFlat.appendChild(bg);
+        // S43: zona de banquillos (pista, fuera del terreno de juego), en la banda de abajo.
+        var trackY = PITCH.y + PITCH.h + 22;
+        sceneFlat.appendChild(svgEl('rect', { 'class': 'campo-bench-zone', x: 0, y: trackY, width: vbW, height: vbH - trackY, fill: '#2a2e38' }));
+        sceneFlat.appendChild(svgEl('line', { x1: 0, y1: trackY, x2: vbW, y2: trackY, stroke: 'rgba(255,255,255,0.22)', 'stroke-width': 1.5 }));
 
         var x = PITCH.x, y = PITCH.y, w = PITCH.w, h = PITCH.h;
         var scale = w / 105;
@@ -3093,7 +3170,7 @@
     var scenes = [];                      // escenas en curso (lesión con asistencias y camilla)
     var managers = { home: null, away: null };
     var benchSig = '';
-    var BENCH = { home: { x: 30, y: 103.1 }, away: { x: 70, y: 103.1 } };
+    var BENCH = { home: { x: 30, y: 106.6 }, away: { x: 70, y: 106.6 } };   // S43: en la zona de banquillos, fuera del césped
     var MANAGER_SPOT = { home: { x: 42.5, y: 102.2 }, away: { x: 57.5, y: 102.2 } };
 
     function visOf(x, y) { return ends.flipped ? { x: 100 - x, y: 100 - y } : { x: x, y: y }; }
@@ -3177,6 +3254,7 @@
     }
 
     function drawBenches(d) {
+        if (d && viewMode === 'stadium') drawCrowd(d);
         if (!benchLayer || !d) return;
         var data = ['home', 'away'].map(function (side) { return { side: side, names: benchNames(side, d) }; });
         var sig = JSON.stringify(data) + nodeScale.toFixed(2) + (pitchBoxWidth() < 520 ? 'n' : 'w') + (teamColorsOf('home', d).primary) + (teamColorsOf('away', d).primary);
@@ -3188,7 +3266,7 @@
         var k = narrowB ? Math.max(2.1, nodeScale * 1.1) : 1 + (nodeScale - 1) * 0.6;
         data.forEach(function (b) {
             var c = toSvg(BENCH[b.side].x, BENCH[b.side].y);
-            if (narrowB) { c.y = Math.min(c.y, 752 - 13 * k); }
+            if (narrowB) { c.y = Math.min(c.y, VB.h - 13 * k); }
             var n = Math.max(5, b.names.length);
             var step = 21 * k;
             var w = n * step + 12;
@@ -5730,13 +5808,39 @@
         var txt = pre.slice(-2).join(' · ');
         return txt || summarize(raw);
     }
-    function endReplay() { restoreGoalTemplate(); pb.replay = null; }
+    function endReplay() {
+        var was = !!pb.replay;
+        restoreGoalTemplate(); pb.replay = null;
+        if (was) replaySlider(false);
+    }
+    // S43: durante la repetición el deslizador solo recorre la jugada del gol y aparece el botón de reiniciarla.
+    function replaySlider(on) {
+        if (ui.slider) {
+            if (on && pb.replay) {
+                ui.slider.min = String(pb.replay.start); ui.slider.max = String(pb.replay.end); ui.slider.step = '1';
+                ui.slider.value = String(Math.round(pb.s));
+                ui.slider.classList.add('is-replay'); ui.slider.setAttribute('aria-label', 'Repetición del gol');
+            } else {
+                ui.slider.min = '0'; ui.slider.classList.remove('is-replay'); ui.slider.setAttribute('aria-label', 'Jugada');
+                var d = data();
+                if (d) { var pl = buildPlays(d), cp = currentPlay(d); ui.slider.max = String(Math.max(0, pl.length - 1)); ui.slider.value = String(cp ? cp.i : 0); }
+            }
+        }
+        var rb = $('campo-replay-restart');
+        if (rb) rb.hidden = !on;
+    }
+    function restartReplay() {
+        if (!pb.replay) return;
+        var r = pb.replay;
+        if (r.label != null && watchGoal(r.label, r.player)) return;
+        pb.s = r.start; pb.lastS = r.start; pb.snap = true; r.done = false;
+    }
     // Construye y aplica la plantilla. Devuelve el paso inicial de la repetición o -1 si no se aplica.
     function applyGoalTemplate(hit, gSeg, startS, endS, scorerName) {
         restoreGoalTemplate();
         if (!tl || gSeg.goalS == null || !(gSeg.goalS > startS)) return -1;
         // Gol al final del tramo: se alarga la repetición para ver la celebración (sin cruzar un cambio de campo).
-        var minEnd = Math.min(tl.S - 1, gSeg.goalS + Math.round(3.6 / SAMPLE_DT));
+        var minEnd = Math.min(tl.S - 1, gSeg.goalS + Math.round(6.5 / SAMPLE_DT));   // S43: celebración más larga
         tl.segs.forEach(function (sg) { if (sg.jumpFlip && sg.s0 > gSeg.goalS) minEnd = Math.min(minEnd, sg.s0 - 1); });
         if (endS < minEnd) endS = minEnd;
         if (endS <= gSeg.goalS + 3) return -1;
@@ -5962,16 +6066,33 @@
             var isA = tl.figs[q].side === atk;
             go(q, tg - 0.2, p[0] + (isA ? 2.5 : 1.5) + (b[0] - p[0]) * 0.08, p[1] + (b[1] - p[1]) * 0.18, 4.5);
         });
+        // S43: si el que marca iba perdiendo (recorta distancias), uno de ellos recoge el balón de la red y lo lleva al centro.
+        var gb = { home: 0, away: 0 };
+        (tl.scoreTimes || []).forEach(function (g2) { if (g2.s < gS) gb[g2.side === 'away' ? 'away' : 'home']++; });
+        var chase = gb[atk] < gb[dfs];
+        var fetch = !chase ? -1 : !own ? who : nearest(A.filter(function (q) { return q !== gkA; }), 96, 50, []);
+        var netY = 50 + (gy - 50) * 0.85, tPick = -1;
+        if (fetch >= 0) {
+            hold(fetch, tg + 0.35);
+            var fl = K[fetch][K[fetch].length - 1], fd = Math.hypot((100.4 - fl[1]) * M_X, (netY - fl[2]) * M_Y);
+            var tArr = Math.max(tg + 1.0, fl[0] + fd / 7.5);
+            if (tArr + 0.5 < tE) {
+                go(fetch, tArr, 100.4, netY, 8); tPick = tArr + 0.45; hold(fetch, tPick);
+                go(fetch, tE, 52, 50, 6.8);
+            } else fetch = -1;
+        }
         A.forEach(function (q) {
-            if (q === who) return;
+            if (q === who || q === fetch) return;
             hold(q, tg + 0.5);
-            go(q, tE, cel[0] - 2 - rnd() * 3, cel[1] - ys * (2 + rnd() * 5), tl.figs[q].pos === 'DF' ? 4.5 : 6.5);
+            if (fetch >= 0) { var pz = at(q); go(q, tg + 2.2, (pz[0] + cel[0]) / 2, (pz[1] + cel[1]) / 2, 5); go(q, tE, 56 + rnd() * 12, 22 + rnd() * 56, 5.5); }
+            else go(q, tE, cel[0] - 2 - rnd() * 3, cel[1] - ys * (2 + rnd() * 5), tl.figs[q].pos === 'DF' ? 4.5 : 6.5);
         });
-        if (!own) { hold(who, tg + 0.35); go(who, tE, cel[0], cel[1], 7.2); }
+        if (!own && who !== fetch) { hold(who, tg + 0.35); go(who, tE, cel[0], cel[1], 7.2); }
         D.forEach(function (q) { if (own && q === who) return; hold(q, tg + 0.3); var p = at(q); go(q, tE, p[0] - 1, p[1] + (50 - p[1]) * 0.1, 1.2); });
         if (own) { hold(who, tg + 0.3); go(who, tE, at(who)[0] - 2, at(who)[1], 1.5); }
         if (gkA >= 0) { hold(gkA, tg); go(gkA, tE, 34, 50, 3); }
         if (ref >= 0) { if (!K[ref]) K[ref] = [[0, 70, 50 - ys * 22]]; var rp = at(ref); go(ref, tg, Math.max(rp[0], 78), 50 - ys * 22, 5); go(ref, tE, 74, 50 - ys * 18, 3); }
+        if (fetch >= 0 && tPick > 0) B.push([tPick - 0.1, 101.8, netY, 0, 'g'], [tPick, 0, 0, 0, 'p', fetch, 1.0], [tE + 1, 0, 0, 0, 'p', fetch, 1.0]);
         // Pelota: muestreo por tramos.
         function ballAt(t) {
             var j = 0;
@@ -5979,7 +6100,7 @@
             var a = B[j], b = B[Math.min(B.length - 1, j + 1)];
             function pos(e, tt) {
                 if (e[4] === 'p') { var q = e[5], pp = kfAt(K[q], tt), pq = kfAt(K[q], tt + 0.15), dx = (pq[0] - pp[0]) * 7, dy = (pq[1] - pp[1]) * 7;
-                    var l = Math.hypot(dx, dy); return l > 0.05 ? [pp[0] + dx / l * 0.9, pp[1] + dy / l * 0.9 * M_X / M_Y * 0.5, 0] : [pp[0] + 0.7, pp[1], 0]; }
+                    var l = Math.hypot(dx, dy), hz = e[6] || 0; return l > 0.05 ? [pp[0] + dx / l * 0.9, pp[1] + dy / l * 0.9 * M_X / M_Y * 0.5, hz] : [pp[0] + 0.7, pp[1], hz]; }
                 return [e[1], e[2], e[3]];
             }
             if (t <= a[0] || a === b) return pos(a, Math.max(t, a[0]));
@@ -6176,13 +6297,14 @@
         // Ponerse al día acelerando con suavidad, nunca saltando (tope global ×4, como el tempo del motor).
         if (behind > 0) rate = Math.min(Math.max(4, rate), rate * (1 + Math.min(1.2, behind / 2.5)));
         var adv = running || seg.i === -2 || (clock.finished && tl.segs[seg.k + 1] && tl.segs[seg.k + 1].i === -2);
-        if (pb.replay) { adv = !pb.replay.done; lim = pb.replay.end; rate = NOMINAL_LINE * 1000 / 2000; if (!adv) rate = 0; }
+        if (pb.replay) { adv = !pb.replay.done && !pb.replay.scrub; lim = pb.replay.end; rate = NOMINAL_LINE * 1000 / 2000; if (!adv) rate = 0; }
         // La retirada final va a su ritmo (unos 20 s), sea cual sea la velocidad de la narración.
         if (clock.finished && (seg.i === -2 || pb.s >= seg.s1 - 1)) rate = Math.min(rate, 1.15);
         if (adv) pb.s += dt * rate / SAMPLE_DT;
         var heldT = 0;
         if (pb.s > lim) { heldT = (pb.s - lim) * SAMPLE_DT; pb.s = lim; }
-        if (pb.replay && !pb.replay.done && pb.s >= lim) { pb.replay.done = true; showBanner('Fin de la repetición'); }
+        if (pb.replay && !pb.replay.done && !pb.replay.scrub && pb.s >= lim) { pb.replay.done = true; showBanner('Fin de la repetición'); }
+        if (pb.replay && !pb.replay.scrub && ui.slider) ui.slider.value = String(Math.round(pb.s));
         // Fundido en el cambio de campo: se oscurece, cada uno aparece en su mitad y vuelve la imagen.
         var swapNow = false;
         if (!pb.fadeSt && !pb.snap && pb.lastS >= 0) {
@@ -6341,6 +6463,7 @@
         var p = toSvg(50, 13);
         var g = svgEl('g', { 'class': 'campo-goal-banner', transform: 'translate(' + p.x + ',' + p.y + ')' });
         var kc = teamColorsOf(seg.scorerSide || 'home', d);
+        crowdCheer(seg.scorerSide || 'home');
         g.appendChild(svgEl('rect', { x: -170, y: -50, width: 340, height: 92, rx: 16, fill: 'rgba(8,14,10,0.88)', stroke: kitStyle(kc).fill, 'stroke-width': 4 }));
         var t1 = svgEl('text', { x: 0, y: -6, 'text-anchor': 'middle', fill: '#fff', 'font-size': 46, 'font-weight': 900, 'font-family': 'Segoe UI, sans-serif', 'letter-spacing': 3 });
         t1.textContent = '¡GOL!';
@@ -6411,6 +6534,8 @@
                 '</select></label>' +
                 '<button type="button" id="campo-play">Comenzar</button>' +
                 '<input type="range" class="campo-slider" id="campo-slider" min="0" max="90" value="0" step="1" aria-label="Jugada">' +
+                '<button type="button" id="campo-replay-restart" class="campo-replay-restart" hidden title="Reiniciar la repetición" aria-label="Reiniciar la repetición">' +
+                    '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z" fill="currentColor"/></svg></button>' +
             '</div>' +
             '<p class="campo-note"><b>Fase Beta:</b> esta forma de ver los partidos está en desarrollo y no es definitiva. Los movimientos son aproximados (el informe no trae coordenadas): los jugadores se mueven según lo que cuenta la narración y el resto se rellena con jugadas verosímiles.</p>';
         root.appendChild(wrap);
@@ -6447,6 +6572,7 @@
         });
         ui.slider.addEventListener('input', onSliderInput);
         ui.slider.addEventListener('change', onSliderChange);
+        $('campo-replay-restart').addEventListener('click', restartReplay);
         if (!window.__campoResizeBound) {
             window.__campoResizeBound = true;
             window.addEventListener('resize', function () { applyCompactNames(); });
@@ -6496,6 +6622,8 @@
         refresh();
     }
     function closeView(fromEvent) {
+        // S43: al cerrar, la repetición termina y la línea temporal del partido queda como estaba.
+        if (pb.replay) { endReplay(); lastPlayIndex = -1; }
         setExpanded(false, fromEvent);
         if (root) root.classList.remove('campo-open');
     }
@@ -6594,6 +6722,14 @@
     }
 
     function onSliderInput() {
+        if (pb.replay) {
+            // Repetición: rebobina/avanza solo dentro de la jugada del gol (la narración no se mueve).
+            var v = Math.max(pb.replay.start, Math.min(pb.replay.end, parseInt(ui.slider.value, 10) || pb.replay.start));
+            pb.replay.scrub = true; pb.replay.done = false;
+            pb.s = v; pb.lastS = v; pb.snap = true;
+            if (pb.seg && pb.seg.goalS != null && v < pb.seg.goalS) { var gbn = root && root.querySelector('svg .campo-goal-banner'); if (gbn) gbn.remove(); }
+            return;
+        }
         dragging = true; endReplay();
         var d = data();
         if (!d) return;
@@ -6608,6 +6744,7 @@
     }
 
     function onSliderChange() {
+        if (pb.replay) { pb.replay.scrub = false; return; }
         var d = data();
         var plays = buildPlays(d || {});
         var idx = parseInt(ui.slider.value, 10) || 0;
@@ -7030,7 +7167,7 @@
         if (!dragging && ui.min) ui.min.textContent = label;
 
         var plays = buildPlays(d);
-        if (ui.slider && plays.length) {
+        if (ui.slider && plays.length && !pb.replay) {
             ui.slider.max = String(Math.max(0, plays.length - 1));
             if (!dragging) {
                 var idx = play ? play.i : 0;
@@ -7244,7 +7381,8 @@
             try { tplS = applyGoalTemplate(hit, gSeg, startS, segLimit(gSeg), player); } catch (e) { restoreGoalTemplate(); tplS = -1; }
             if (tplS >= 0) startS = tplS;
             pb.seg = gSeg; pb.s = startS; pb.lastS = startS; pb.off.fill(0); pb.boff = [0, 0]; pb.snap = true; pb.hidden = {};
-            pb.replay = { end: tplS >= 0 ? tplEnd : segLimit(gSeg), done: false };
+            pb.replay = { start: startS, end: tplS >= 0 ? tplEnd : segLimit(gSeg), done: false, label: label, player: player };
+            replaySlider(true);
             lastPlayIndex = gSeg.i;
             showBanner('Repetición');
             if (ui.min) ui.min.textContent = 'Repetición · ' + hit.minute + "'";
