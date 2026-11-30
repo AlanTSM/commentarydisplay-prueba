@@ -5619,120 +5619,404 @@
             fixedPasses: segs.reduce(function (a, sg) { return a + (sg.fixed || 0); }, 0) };
     }
 
-    /* ---- S40: archivo de coordenadas de esms_real (.coords.json / .gz) ---- */
-    var coordsData = null;
-    function coordsMsg(t) { var el = document.getElementById('coordsStatus'); if (el) el.textContent = t; }
-    function normName(n) { return String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
-    function applyCoords(T, C, plays) {
-        var Fr = C.frames || [], nF = Fr.length; if (nF < 2) throw new Error('archivo sin fotogramas');
-        var N = T.N, S = T.S, hit = 0, figOf = {}, DT = C.dt || 1;
-        T.figs.forEach(function (f, i) { if (f.type === 'player') figOf[f.side + '|' + normName(f.name)] = i; });
-        var P = {};
-        Fr.forEach(function (fr, j) { (fr.players || []).forEach(function (p) { var fi = figOf[p.team + '|' + normName(p.name)]; if (fi == null) return; if (!P[fi]) { P[fi] = new Float32Array(nF * 2).fill(NaN); hit++; } P[fi][j * 2] = p.x; P[fi][j * 2 + 1] = p.y; }); });
-        if (hit < 14) throw new Error('el archivo no casa con este informe (' + hit + ' jugadores reconocidos)');
-        // S41: reloj por tramos («montaje» de televisión). Cada jugada narrada se ancla a la misma jugada del archivo
-        // (mismo texto; el gol cae en el mismo instante) y se reproduce a ritmo casi real. Los minutos sin ocasiones
-        // muestran, a ritmo real, los segundos justo anteriores a la jugada siguiente, así que se entra en ella sin saltos.
-        // El tiempo que sobra (lo que el narrador comprime) se salta con un corte con fundido corto, nunca acelerando.
-        var plC = (C.plays || []).map(function (q) { return { t0: q.t0, t1: q.t1, key: normName((q.lines || [])[0] || '').slice(0, 28) }; });
-        var goalsC = (C.events || []).filter(function (e) { return e.type === 'goal'; }).map(function (e) { return e.t; });
-        var perStart = {}, perEnd = {}; Fr.forEach(function (fr) { if (perStart[fr.period] == null) perStart[fr.period] = fr.t; perEnd[fr.period] = fr.t; });
-        var perAt = function (t) { return Fr[Math.max(0, Math.min(nF - 1, Math.round(t / DT)))].period; };
-        var segs = T.segs.filter(function (g) { return g.i >= 0 && g.s0 != null && g.s1 != null && g.s1 > g.s0; }).sort(function (a, b) { return a.s0 - b.s0; });
-        var units = [], cur = 0, pj = 0, matched = 0;
-        segs.forEach(function (g) {
-            var s0 = Math.max(g.s0, cur); if (s0 >= g.s1) return;
-            if (s0 > cur) units.push({ s0: cur, s1: s0, period: g.period, play: false });
-            var pl = plays && plays[g.i], txt = pl ? normName(pl.text) : '', u = { s0: s0, s1: g.s1, period: g.period, play: false };
-            for (var q = pj; q < Math.min(plC.length, pj + 8); q++) if (plC[q].key.length >= 8 && txt.indexOf(plC[q].key) >= 0) {
-                pj = q + 1; matched++; u.play = true; u.a = plC[q].t0; u.e = Math.max(plC[q].t1, plC[q].t0 + 1);
-                if (g.goalS != null && g.goalS > s0 && g.goalS < g.s1) { var gt = goalsC.filter(function (t) { return t >= u.a - 1 && t <= u.e + 1; })[0]; if (gt != null) { u.gS = g.goalS; u.gt = gt; } }
-                break;
-            }
-            units.push(u); cur = g.s1;
-        });
-        if (cur < S) units.push({ s0: cur, s1: S, period: units.length ? units[units.length - 1].period : 1, play: false });
-        var tau = new Float32Array(S), pos = 0, tEnd = Fr[nF - 1].t;
-        var fill = function (u, t0, rate) { for (var s = u.s0; s < u.s1; s++) tau[s] = Math.min(tEnd, t0 + (s - u.s0) * SAMPLE_DT * rate); return Math.min(tEnd, t0 + (u.s1 - u.s0) * SAMPLE_DT * rate); };
-        for (var k = 0; k < units.length;) {
-            var u = units[k];
-            if (u.play) {
-                var t0 = Math.max(u.a, pos), dur = (u.s1 - u.s0) * SAMPLE_DT;
-                if (u.gS != null && u.gt > t0 && u.e > u.gt) {   // el gol del narrador = el gol del archivo
-                    for (var s = u.s0; s < u.s1; s++) tau[s] = s < u.gS ? t0 + (s - u.s0) / (u.gS - u.s0) * (u.gt - t0) : u.gt + (s - u.gS) / (u.s1 - u.gS) * (u.e - u.gt);
-                    pos = u.e;
-                } else pos = fill(u, t0, Math.max(0.6, Math.min(1.6, (u.e - t0) / dur)));
-                k++; continue;
-            }
-            // cadena de tramos sin jugada (del mismo periodo) hasta la siguiente jugada anclada
-            var k2 = k; while (k2 < units.length && !units[k2].play && units[k2].period === u.period) k2++;
-            var L = 0; for (var q2 = k; q2 < k2; q2++) L += (units[q2].s1 - units[q2].s0) * SAMPLE_DT;
-            var nx = k2 < units.length && units[k2].play ? units[k2] : null;
-            var B = nx && perAt(nx.a) === perAt(Math.max(pos, perStart[u.period] != null ? perStart[u.period] : pos)) ? Math.max(nx.a, pos) : null;
-            var newPer = k === 0 || u.period !== units[k - 1].period, ps = perStart[u.period], pe = perEnd[u.period];
-            var start, rate = 1;
-            if (newPer && ps != null && (B == null || B - ps >= L)) start = Math.max(pos, ps);   // saque inicial / tras el descanso
-            else if (B == null) start = pos;
-            else if (B - pos <= L * 1.6) { start = pos; rate = Math.max(0, B - pos) / Math.max(L, 0.2); }
-            else start = B - L;                     // corte al acabar la jugada anterior
-            for (var q3 = k; q3 < k2; q3++) start = fill(units[q3], start, rate);
-            if (B == null && pe != null) for (var s4 = units[k].s0; s4 < units[k2 - 1].s1; s4++) if (tau[s4] > pe) tau[s4] = Math.max(pe, pos);   // sin pasarse al periodo siguiente
-            pos = Math.max(pos, tau[units[k2 - 1].s1 - 1]); k = k2;
-        }
-        for (var s1 = 1; s1 < S; s1++) if (tau[s1] < tau[s1 - 1]) tau[s1] = tau[s1 - 1];
-        var ref = T.fidx.REF, fade = new Uint8Array(S), CS = new Int16Array(S * 16), cutAt = new Uint8Array(S);
-        var cr = function (p0, p1, p2, p3, u) { return 0.5 * ((2 * p1) + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (-p0 + 3 * p1 - 3 * p2 + p3) * u * u * u); };
-        var perOf = function (t) { return Fr[Math.max(0, Math.min(nF - 1, Math.round(t / DT)))].period; };
-        for (var s = 0; s < S; s++) {
-            var t = tau[s], f = Math.max(0, Math.min(nF - 2, Math.floor(t / DT))), u = Math.max(0, Math.min(1, t / DT - f));
-            var f0 = Math.max(0, f - 1), f2 = f + 1, f3 = Math.min(nF - 1, f + 2), cut = Fr[f].period !== Fr[f2].period;
-            if (cut) u = u < 0.5 ? 0 : 1;
-            if (s > 0 && (perOf(tau[s - 1]) !== perOf(t) || t - tau[s - 1] > 2.5)) { cutAt[s] = 1; for (var z = Math.max(0, s - 4); z < Math.min(S, s + 5); z++) fade[z] = 1; }
-            for (var fi in P) {
-                var Q = P[fi], x1 = Q[f * 2], x2 = Q[f2 * 2];
-                if (isNaN(x1) && isNaN(x2)) { T.V[s * N + (+fi)] = 0; continue; }
-                if (isNaN(x1)) { x1 = x2; } if (isNaN(x2)) { x2 = x1; }
-                var y1 = isNaN(Q[f * 2 + 1]) ? Q[f2 * 2 + 1] : Q[f * 2 + 1], y2 = isNaN(Q[f2 * 2 + 1]) ? y1 : Q[f2 * 2 + 1];
-                var x0 = isNaN(Q[f0 * 2]) ? x1 : Q[f0 * 2], y0 = isNaN(Q[f0 * 2 + 1]) ? y1 : Q[f0 * 2 + 1], x3 = isNaN(Q[f3 * 2]) ? x2 : Q[f3 * 2], y3 = isNaN(Q[f3 * 2 + 1]) ? y2 : Q[f3 * 2 + 1];
-                T.X[s * N + (+fi)] = cut ? (u ? x2 : x1) : cr(x0, x1, x2, x3, u); T.Y[s * N + (+fi)] = cut ? (u ? y2 : y1) : cr(y0, y1, y2, y3, u); T.V[s * N + (+fi)] = 1; T.F[s * N + (+fi)] = 0;
-            }
-            var b1 = Fr[f].ball, b2 = Fr[f2].ball; T.BX[s] = b1.x + (b2.x - b1.x) * u; T.BY[s] = b1.y + (b2.y - b1.y) * u; T.BH[s] = (b1.z + (b2.z - b1.z) * u) || 0;
-            if (ref != null && Fr[f].ref) { T.X[s * N + ref] = Fr[f].ref.x + (Fr[f2].ref.x - Fr[f].ref.x) * u; T.Y[s * N + ref] = Fr[f].ref.y + (Fr[f2].ref.y - Fr[f].ref.y) * u; T.V[s * N + ref] = 1; }
-            var st = (u < 0.5 ? Fr[f] : Fr[f2]).stats || []; for (var q = 0; q < 16; q++) CS[s * 16 + q] = st[q] || 0;
-        }
-        // Tope de velocidad visual (jugadores 12 m/s, balón 45 m/s): si el reloj se reancla, se llega corriendo, no a saltos.
-        // Solo se salta de golpe en el cambio de campo (con fundido) o cuando un jugador entra al campo.
-        var lim = function (Xa, Ya, i0, stride, vmax, visA) {
-            var mx = vmax * SAMPLE_DT;
-            for (var s = 1; s < S; s++) {
-                var c = s * stride + i0, pv = (s - 1) * stride + i0;
-                if (cutAt[s] || (visA && (!visA[c] || !visA[pv]))) continue;
-                var dx = (Xa[c] - Xa[pv]) * M_X, dy = (Ya[c] - Ya[pv]) * M_Y, d = Math.hypot(dx, dy);
-                if (d > mx) { Xa[c] = Xa[pv] + dx / d * mx / M_X; Ya[c] = Ya[pv] + dy / d * mx / M_Y; }
-            }
-        };
-        for (var fk in P) lim(T.X, T.Y, +fk, N, 12, T.V);
-        if (ref != null) lim(T.X, T.Y, ref, N, 12, T.V);
-        lim(T.BX, T.BY, 0, 1, 50, null);
-        // jugadores del informe que no están en el archivo: ocultos
-        T.figs.forEach(function (fg, i) { if (fg.type === 'player' && !P[i]) for (var s2 = 0; s2 < S; s2++) T.V[s2 * N + i] = 0; });
-        T.coordStats = CS; T.coordFade = fade; T.coordsOn = true; T.coordTau = tau;
-        coordsMsg('Coordenadas aplicadas: ' + hit + ' jugadores, ' + nF + ' fotogramas, ' + matched + ' jugadas sincronizadas.');
+    /* ---- S42: repeticiones de gol por tipo (plantillas de movimiento) ----
+       La repetición de un gol (icono del goleador o de Eventos) sustituye, solo mientras dura, el tramo
+       [inicio, fin] de la línea temporal por una animación hecha a medida según el tipo de gol que cuenta
+       el texto (penalti, cabezazo, mano a mano, disparo lejano, córner, falta, en propia puerta, remate en el
+       área). El gol cae en el mismo paso (goalS) que en la narración, así que marcador, red y celebración
+       siguen igual. Al reanudar, arrastrar o reiniciar se restaura el tramo original. Coordenadas en un
+       marco "atacando hacia x=100"; se reflejan (x e y) si el gol es en la otra portería. */
+    var GOAL_RX = [
+        ['penalti', /¡penalti!|desde los once metros|pena máxima/],
+        ['propia', /propia puerta|desvío desafortunado|en su propia|en propia meta|se cuela en su portería/],
+        ['falta', /falta a cargo|ante la barrera|prepara el lanzamiento|falta magistral|falta.*(directa|directo)|lanzamiento de falta|golpeo de falta|saca la falta|lanza la falta/],
+        ['corner_cabeza', /(esquina|córner|banderín).*(cabece|cabeza|testarazo|se eleva)/],
+        ['corner_pie', /esquina|córner|banderín/],
+        ['centro_cabeza', /(centro|bombead|llovido|colgad|envío|centra).*(cabece|cabeza|testarazo|se eleva)/],
+        ['cabeza', /cabece|cabeza|testarazo|se eleva/],
+        ['rebote', /rechace|rebote|repel|segunda jugada|despeje|rechazo/],
+        ['mano_a_mano', /vaselina|solo ante|se planta|mano a mano|uno contra uno|picad|pica el balón|deja solo/],
+        ['contraataque', /contra(golpe|ataque)|al contragolpe|robo|salida rápida|recupera/],
+        ['lejano', /frontal|desde lejos|media distancia|obús|cañonazo|misil|desde fuera|lejan|zapatazo|desde [23]\d|potentísimo/],
+        ['primer_toque', /primer toque|de primeras|gana la espalda|carga el área|empalma/],
+        ['colocado', /se perfila|disparo potente|palo largo|ajusta|colocad|ángulo|remata cruzado|dispara raso/],
+        ['centro_raso', /centro raso|pase raso|pase de la muerte|centro|centra|envío/],
+        ['individual', /se zafa|regate|desborde|se marcha|se interna|conduce|slalom|deja atrás|caño|recorta/],
+        ['pase_filtrado', /filtra|al hueco|pase.*(para|hacia)|en profundidad|habilita|sirve|asiste|balón tentador/]
+    ];
+    var GOAL_LABEL = { penalti: 'Penalti', propia: 'En propia puerta', falta: 'Falta directa', corner_cabeza: 'Córner y cabezazo',
+        corner_pie: 'Córner', centro_cabeza: 'Centro y cabezazo', cabeza: 'Cabezazo', rebote: 'Rechace', mano_a_mano: 'Mano a mano',
+        contraataque: 'Contraataque', lejano: 'Disparo lejano', primer_toque: 'Remate de primeras', colocado: 'Disparo colocado',
+        centro_raso: 'Centro raso', individual: 'Jugada individual', pase_filtrado: 'Pase al hueco', otro: 'Remate' };
+    function goalInfo(text) {
+        var all = String(text || '').toLowerCase();
+        var k = all.search(/¡go+l|¡gol/);
+        var pre = k > 0 ? all.slice(0, k) : all;
+        var type = 'otro';
+        if (/propia puerta|en propia meta/.test(all)) type = 'propia';
+        else if (/falta magistral/.test(all)) type = 'falta';
+        else for (var r = 0; r < GOAL_RX.length; r++) if (GOAL_RX[r][1].test(pre)) { type = GOAL_RX[r][0]; break; }
+        return { type: type, all: all, pre: pre,
+            head: /cabece|cabeza|testarazo|se eleva/.test(pre),
+            lob: /vaselina|picad|pica el balón|por encima/.test(all),
+            high: /escuadra|arriba|alto|obús|misil|cañonazo|la clava/.test(all),
+            low: /raso|abajo|rasito|junto al palo/.test(all),
+            far: /palo largo|lado contrario|cruzad/.test(all),
+            near: /palo corto|primer palo/.test(all),
+            wrong: /engañad|lado contrario|al otro lado|a contrapié/.test(all),
+            centre: /por el centro|al centro de la portería/.test(all) };
     }
-    var hudEl = null, hudLast = -1;
-    function coordHud(T, k) {
-        if (k === hudLast) return; hudLast = k;
-        var host = document.querySelector('.campo-player'); host = host && host.closest('svg') ? host.closest('svg').parentNode : (host ? host.parentNode : null);
-        if (!host) return;
-        if (!hudEl || hudEl.parentNode !== host) {
-            hudEl = document.createElement('div'); hudEl.className = 'campo-coords-hud';
-            hudEl.style.cssText = 'position:absolute;left:50%;top:4px;transform:translateX(-50%);background:rgba(0,0,0,.62);color:#fff;font:600 11px/1.35 Roboto,sans-serif;padding:3px 8px;border-radius:6px;z-index:30;pointer-events:none;white-space:nowrap;transition:opacity .4s';
-            if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
-            host.appendChild(hudEl);
+    function nameMatch(fig, name) {
+        if (!fig || !name) return false;
+        var a = normName(fig.name || ''), b = normName(name);
+        if (!a || !b) return false;
+        if (a === b) return true;
+        var la = a.split(/\s+/).pop(), lb = b.split(/\s+/).pop();
+        return la.length > 2 && (la === lb || b.indexOf(la) !== -1 || a.indexOf(lb) !== -1);
+    }
+    // Interpolación de Hermite con tangentes de Catmull-Rom no uniformes (parte y llega en reposo).
+    function kfAt(kf, t) {
+        if (t <= kf[0][0]) return [kf[0][1], kf[0][2]];
+        var n = kf.length;
+        if (t >= kf[n - 1][0]) return [kf[n - 1][1], kf[n - 1][2]];
+        var j = 0;
+        while (j < n - 2 && t > kf[j + 1][0]) j++;
+        var a = kf[j], b = kf[j + 1], dt = Math.max(1e-6, b[0] - a[0]), u = (t - a[0]) / dt;
+        function tan(q, c) {
+            if (q <= 0 || q >= n - 1) return 0;
+            var p0 = kf[q - 1], p1 = kf[q + 1];
+            // Sin tangente si el tramo vecino está quieto (evita pasarse de largo).
+            if ((p1[c] - kf[q][c]) * (kf[q][c] - p0[c]) <= 0) return 0;
+            return (p1[c] - p0[c]) / Math.max(1e-6, p1[0] - p0[0]);
         }
-        var c = T.coordStats, b = k * 16, r = function (i) { return c[b + i] + '-' + c[b + 8 + i]; };
-        hudEl.textContent = 'Remates ' + r(0) + ' · A puerta ' + r(1) + ' · Córners ' + r(2) + ' · Faltas ' + r(3) + ' · F. juego ' + r(4) + ' · Amarillas ' + r(5) + ' · Rojas ' + r(6) + ' · Posesión ' + c[b + 7] + '%-' + c[b + 15] + '%';
-        host.style.transition = 'opacity .35s'; host.style.opacity = T.coordFade[k] ? '0.25' : '';
+        var h00 = 2 * u * u * u - 3 * u * u + 1, h10 = u * u * u - 2 * u * u + u, h01 = -2 * u * u * u + 3 * u * u, h11 = u * u * u - u * u;
+        return [h00 * a[1] + h10 * dt * tan(j, 1) + h01 * b[1] + h11 * dt * tan(j + 1, 1),
+                h00 * a[2] + h10 * dt * tan(j, 2) + h01 * b[2] + h11 * dt * tan(j + 1, 2)];
+    }
+    // Recorrido a velocidad limitada: añade un punto de paso respetando ≤ vmax m/s desde el anterior.
+    function kfTo(kf, t, x, y, vmax) {
+        var l = kf[kf.length - 1];
+        var dist = Math.hypot((x - l[1]) * M_X, (y - l[2]) * M_Y);
+        var need = dist / (vmax || 7);
+        if (t - l[0] < need) {
+            // No llega: avanza lo que le dé tiempo en esa dirección.
+            var f = Math.max(0, (t - l[0])) / Math.max(1e-6, need);
+            x = l[1] + (x - l[1]) * f; y = l[2] + (y - l[2]) * f;
+        }
+        if (t > l[0] + 1e-3) kf.push([t, x, y]);
+        return kf;
+    }
+    var tplSave = null, tplEnd = -1;
+    function restoreGoalTemplate() {
+        if (!tplSave) return;
+        var s = tplSave;
+        tplSave = null;
+        if (!tl || tl !== s.tl) return;
+        tl.X.set(s.X, s.a * tl.N); tl.Y.set(s.Y, s.a * tl.N); tl.V.set(s.V, s.a * tl.N); tl.F.set(s.F, s.a * tl.N);
+        tl.BX.set(s.BX, s.a); tl.BY.set(s.BY, s.a); tl.BH.set(s.BH, s.a); tl.BS.set(s.BS, s.a); tl.BO.set(s.BO, s.a);
+    }
+    // Texto de la repetición: las líneas de la jugada hasta el gol (lo que se ve), no la celebración.
+    function replayCaption(hit) {
+        var raw = String(hit.text || '');
+        var d = data() || {}, teams = [d.homeTeam, d.awayTeam].filter(Boolean).map(foldText);
+        var parts = raw.split(/\s*\.\.\.\s*|\n+/).map(function (x) {
+            var y = x.replace(/^\s*(Minuto de juego|Min\.)\s*[0-9+]+\s*:\s*(\([^)]*\)\s*)?/, '').trim();
+            teams.forEach(function (tn) { if (tn && foldText(y).indexOf(tn + ' ') === 0) y = y.slice(tn.length).trim(); });
+            return y;
+        }).filter(Boolean);
+        var k = -1;
+        for (var q = 0; q < parts.length; q++) if (/¡go+l|¡gol/i.test(parts[q])) { k = q; break; }
+        var pre = (k > 0 ? parts.slice(0, k) : parts.slice(0, 1)).filter(function (x) { return !/^(¡|el balón se marcha a córner$)/i.test(x); });
+        var txt = pre.slice(-2).join(' · ');
+        return txt || summarize(raw);
+    }
+    function endReplay() { restoreGoalTemplate(); pb.replay = null; }
+    // Construye y aplica la plantilla. Devuelve el paso inicial de la repetición o -1 si no se aplica.
+    function applyGoalTemplate(hit, gSeg, startS, endS, scorerName) {
+        restoreGoalTemplate();
+        if (!tl || gSeg.goalS == null || !(gSeg.goalS > startS)) return -1;
+        // Gol al final del tramo: se alarga la repetición para ver la celebración (sin cruzar un cambio de campo).
+        var minEnd = Math.min(tl.S - 1, gSeg.goalS + Math.round(3.6 / SAMPLE_DT));
+        tl.segs.forEach(function (sg) { if (sg.jumpFlip && sg.s0 > gSeg.goalS) minEnd = Math.min(minEnd, sg.s0 - 1); });
+        if (endS < minEnd) endS = minEnd;
+        if (endS <= gSeg.goalS + 3) return -1;
+        tplEnd = endS;
+        var N = tl.N, gS = gSeg.goalS, info = goalInfo(hit.text);
+        var dir = tl.BX[gS] >= 50 ? 1 : -1;
+        var atk = gSeg.scorerSide || (hit.team === 'away' ? 'away' : 'home');
+        var dfs = atk === 'home' ? 'away' : 'home';
+        var LEAD = { penalti: 4.2, falta: 4.6, corner_cabeza: 4.6, corner_pie: 4.4, centro_cabeza: 5.6, cabeza: 5.6, propia: 5.6,
+            mano_a_mano: 5.6, pase_filtrado: 5.6, contraataque: 6.4, lejano: 5.2, colocado: 5.2, individual: 5.6 }[info.type] || 5.2;
+        var s0 = Math.max(startS, gS - Math.round(LEAD / SAMPLE_DT));
+        var tg = (gS - s0) * SAMPLE_DT, tE = (endS - s0) * SAMPLE_DT;
+        // Semilla estable por jugada (misma repetición cada vez).
+        var seed = (hit.i + 1) * 9301 + 49297;
+        function rnd() { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; }
+        function sgn() { return rnd() < 0.5 ? -1 : 1; }
+        // Plantillas en el marco "atacando hacia x=100".
+        var A = [], D = [], gkA = -1, gkD = -1, ref = -1, i;
+        for (i = 0; i < N; i++) {
+            var f = tl.figs[i];
+            if (f.type === 'ref') ref = i;
+            if (f.type !== 'player' || !tl.V[gS * N + i]) continue;
+            if (f.side === atk) { if (f.pos === 'GK' && gkA < 0) gkA = i; else A.push(i); }
+            else { if (f.pos === 'GK' && gkD < 0) gkD = i; else D.push(i); }
+        }
+        if (!A.length || !D.length) return -1;
+        var own = info.type === 'propia';
+        var who = (own ? D : A).filter(function (q) { return nameMatch(tl.figs[q], scorerName); })[0];
+        if (who == null) {
+            var fw = (own ? D : A).filter(function (q) { return tl.figs[q].pos === (own ? 'DF' : 'FW'); });
+            who = (fw.length ? fw : (own ? D : A))[0];
+        }
+        var am = /(?:asistencia de|pase previo de|la pone|centro (?:tenso |medido |raso )?de|pase de)\s+([A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñü'.-]+(?:\s+[A-ZÁÉÍÓÚÑ][\wÁÉÍÓÚÑáéíóúñü'.-]+)?)/.exec(String(hit.text || ''));
+        var helper = am ? A.filter(function (q) { return q !== who && nameMatch(tl.figs[q], am[1]); })[0] : null;
+        if (helper == null) {
+            var mids = A.filter(function (q) { return q !== who && tl.figs[q].pos !== 'DF'; });
+            helper = (mids.length ? mids : A.filter(function (q) { return q !== who; }))[0];
+        }
+        // Posiciones de partida genéricas (ataque instalado en campo rival).
+        var K = {}, ROWX = { DF: 55, MF: 70, FW: 83 }, DROWX = { DF: 89, MF: 79, FW: 64 };
+        function spread(list, rows, base) {
+            var by = {};
+            list.forEach(function (q) { var p = tl.figs[q].pos; p = rows[p] ? p : 'MF'; (by[p] = by[p] || []).push(q); });
+            Object.keys(by).forEach(function (p) {
+                var g = by[p];
+                g.forEach(function (q, k) {
+                    var y = g.length === 1 ? 50 : 18 + 64 * k / (g.length - 1);
+                    K[q] = [[0, rows[p] + (rnd() - 0.5) * 3, y + (rnd() - 0.5) * 4]];
+                });
+            });
+        }
+        spread(A, ROWX); spread(D, DROWX);
+        if (gkA >= 0) K[gkA] = [[0, 30, 50]];
+        if (gkD >= 0) K[gkD] = [[0, 99, 50]];
+        var B = [];   // pelota: [t, x, y, z, modo] ; modo 'p' = pegada a un jugador (idx en x)
+        var ys = rnd() < 0.5 ? 1 : -1;          // banda/lado de la jugada
+        var gy = 50 + (info.centre ? 0 : (info.far ? -ys : ys) * (2.5 + rnd() * 2));   // y de entrada en la portería
+        var gz = info.high ? 1.95 : info.low ? 0.22 : 0.4 + rnd() * 1.2;
+        var shotFrom = null, shotT = 0, gkDive = null;
+        function hold(q, t) { var l = K[q][K[q].length - 1]; if (t > l[0] + 1e-3) K[q].push([t, l[1], l[2]]); }
+        function go(q, t, x, y, v) { kfTo(K[q], t, x, y, v); }
+        function at(q) { var l = K[q][K[q].length - 1]; return [l[1], l[2]]; }
+        function nearest(list, x, y, skip) {
+            var best = -1, bd = 1e9;
+            list.forEach(function (q) { if (skip && skip.indexOf(q) !== -1) return; var p = at(q), dd = Math.hypot((p[0] - x) * M_X, (p[1] - y) * M_Y); if (dd < bd) { bd = dd; best = q; } });
+            return best;
+        }
+        function setPos(q, x, y) { K[q] = [[0, x, y]]; }
+        var T = info.type;
+        if (T === 'cabeza' || T === 'centro_cabeza') T = 'centro';
+        if (T === 'pase_filtrado' || T === 'contraataque') T = 'mano_a_mano';
+        if (T === 'rebote' || T === 'primer_toque' || T === 'centro_raso' || T === 'otro') T = 'area';
+        if (T === 'colocado') T = 'lejano';
+        var wy = ys > 0 ? 92 : 8;      // banda del centro
+        if (T === 'penalti') {
+            var tk = tg - 0.55;
+            setPos(who, 83.5, 50 - ys * 3); hold(who, tk - 1.7); go(who, tk, 88.6, 50 - ys * 0.6, 4);
+            B.push([0, 89.5, 50, 0], [tk, 89.5, 50, 0]);
+            if (info.lob) gz = 1.1;
+            if (!info.centre && !info.lob) gy = 50 + ys * (3.2 + rnd() * 1.3);
+            shotFrom = [89.5, 50, 0]; shotT = tk;
+            // Fuera del área y de la media luna, atacante y defensor emparejados; los centrales que atacan, atrás.
+            var slots = [];
+            [[82.6, 0], [80.6, 0.5]].forEach(function (row) { for (var k3 = 0; k3 < 6; k3++) { var off = 12 + k3 * 3.6 + row[1] * 1.8; slots.push([row[0], 50 - off], [row[0], 50 + off]); } });
+            slots.splice(4, 0, [78.2, 44], [78.2, 56]);
+            var backs = A.filter(function (q) { return q !== who && tl.figs[q].pos === 'DF'; }).slice(0, 2);
+            backs.forEach(function (q, k) { setPos(q, 58 + rnd() * 3, 38 + 24 * k); });
+            var fa = A.filter(function (q) { return q !== who && backs.indexOf(q) === -1; }), fd = D.slice(), order = [];
+            while (fa.length || fd.length) { if (fd.length) order.push(fd.shift()); if (fa.length) order.push(fa.shift()); }
+            order.forEach(function (q, k) {
+                var sl = slots[k] || [75 - (k % 3) * 2, 30 + (k % 5) * 10];
+                var x = sl[0] + (rnd() - 0.5) * 0.8, y = sl[1] + (rnd() - 0.5) * 1.2;
+                setPos(q, x, y);
+                hold(q, tk); go(q, tk + 1.1, x + 3.2, 50 + (y - 50) * 0.8, 6.5);
+            });
+            if (gkD >= 0) { setPos(gkD, 99.6, 50); hold(gkD, tk - 0.08); gkDive = info.centre || info.lob ? [99.3, 50 + ys * 3.5] : info.wrong || rnd() < 0.35 ? [99.4, 50 - (gy - 50) * 1.1] : [99.4, 50 + (gy - 50) * 0.75]; }
+            if (ref >= 0) setPos(ref, 80, 30);
+        } else if (T === 'centro' || T === 'corner_cabeza' || T === 'propia') {
+            var corner = T === 'corner_cabeza';
+            var tc = tg - 1.75, th = tg - 0.45, hy = 50 - ys * (2 + rnd() * 3);
+            if (corner) {
+                setPos(helper, 99.2, ys > 0 ? 99 : 1); hold(helper, tc - 1.2); go(helper, tc - 0.05, 99.4, ys > 0 ? 98.6 : 1.4, 3);
+                B.push([0, 99.6, ys > 0 ? 99.4 : 0.6, 0], [tc, 99.6, ys > 0 ? 99.4 : 0.6, 0]);
+                // Área cargada: atacantes y marcadores.
+                var inBox = A.filter(function (q) { return q !== helper; }).slice(-5);
+                if (inBox.indexOf(who) === -1) inBox[0] = who;
+                inBox.forEach(function (q, k) { setPos(q, 86.5 + (k % 2) * 2.5, 38 + 24 * k / Math.max(1, inBox.length - 1)); });
+                D.forEach(function (q, k) { setPos(q, k < 5 ? 92.5 + (k % 2) : 84, k < 5 ? 40 + 5 * k : 30 + 9 * (k - 5)); });
+            } else {
+                var hx0 = 74 + rnd() * 4;
+                setPos(helper, hx0, wy); hold(helper, tc - 2.6); go(helper, tc, 85.5, ys > 0 ? 90 : 10, 6);
+                B.push([0, hx0, wy, 0, 'p', helper], [tc - 2.6, 0, 0, 0, 'p', helper], [tc, 0, 0, 0, 'p', helper]);
+            }
+            var scx = corner ? at(who)[0] : 84;
+            if (!corner) setPos(who, scx, hy + ys * 13);
+            var hit0 = own ? 96 : 93.6;
+            hold(who, tc - 1.0); go(who, th, hit0, hy, own ? 6 : 8.6);
+            // Marcador del rematador.
+            var mk = nearest(D, hit0, hy, [who]);
+            if (mk >= 0 && !own) { setPos(mk, corner ? 92 : 88, hy + ys * 9); hold(mk, tc - 0.9); go(mk, th + 0.1, hit0 + 1, hy + ys * 1.6, 8); }
+            if (own) { var striker = A.filter(function (q) { return q !== helper; })[0]; if (striker != null) { setPos(striker, 86, hy - ys * 6); hold(striker, tc - 0.8); go(striker, th, 94, hy - ys * 2, 8.5); } }
+            B.push([th, hit0 + 0.3, hy, own ? 1.0 : 2.3, 'a', corner ? 6.5 : 5.2]);
+            shotFrom = [hit0 + 0.3, hy, own ? 1.0 : 2.3]; shotT = th;
+            if (!info.high && !info.low) gz = 0.5 + rnd() * 1.2;
+            gy = own ? 50 - ys * 2 : 50 + (info.near ? ys : -ys) * (2.5 + rnd() * 1.8);
+            if (gkD >= 0) { setPos(gkD, 99.2, 50); hold(gkD, tc); go(gkD, th - 0.2, 98.7, 50 + ys * 2.2, 3); gkDive = own ? [98.6, 50 + ys * 3] : [99.2, gy + (gy - 50) * 0.3 * (rnd() < 0.5 ? 1 : -1)]; }
+        } else if (T === 'corner_pie') {
+            var chica = /área chica|primer palo|segundo palo/.test(info.pre), tc2 = tg - 2.15, tv = tg - 0.55, vy = 50 - ys * (chica ? 5 + rnd() * 4 : 8 + rnd() * 6), vx = chica ? 93 + rnd() * 1.5 : 86 + rnd() * 3;
+            setPos(helper, 99.2, ys > 0 ? 99 : 1); hold(helper, tc2 - 1.2); go(helper, tc2 - 0.05, 99.4, ys > 0 ? 98.6 : 1.4, 3);
+            B.push([0, 99.6, ys > 0 ? 99.4 : 0.6, 0], [tc2, 99.6, ys > 0 ? 99.4 : 0.6, 0]);
+            var box = A.filter(function (q) { return q !== helper && q !== who; }).slice(-4);
+            box.forEach(function (q, k) { setPos(q, 90 + (k % 2) * 2, 40 + 7 * k); hold(q, tc2); go(q, tv, 92 + (k % 2) * 2, 42 + 6 * k, 5); });
+            D.forEach(function (q, k) { setPos(q, k < 5 ? 93 : 84, k < 5 ? 40 + 5 * k : 34 + 10 * (k - 5)); });
+            setPos(who, vx - 6, vy - ys * 4); hold(who, tc2 - 0.4); go(who, tv, vx, vy, 7.5);
+            var low = /raso/.test(info.pre);
+            B.push([tv, vx + 0.3, vy, low ? 0 : 0.5, low ? 'g' : 'a', low ? 0 : 2.6]);
+            shotFrom = [vx + 0.3, vy, low ? 0.1 : 0.5]; shotT = tv;
+            if (gkD >= 0) { setPos(gkD, 99, 50 + ys * 2); gkDive = [99.2, gy]; }
+        } else if (T === 'falta') {
+            var fx = 74 + rnd() * 3, fy = 50 + ys * (6 + rnd() * 10), tk2 = tg - 1.15;
+            B.push([0, fx, fy, 0], [tk2, fx, fy, 0]);
+            setPos(who, fx - 3.2, fy - ys * 2.2); hold(who, tk2 - 1.1); go(who, tk2, fx - 0.6, fy - ys * 0.3, 4.5);
+            // Barrera a 9,15 m en la línea balón-palo.
+            var vx2 = 100 - fx, vy2 = 50 - fy, ln = Math.hypot(vx2 * M_X, vy2 * M_Y), ux = vx2 / ln, uy = vy2 / ln;
+            var wx = fx + ux * 9.15, wyy = fy + uy * 9.15, px = -uy * M_Y / M_X, py = ux * M_X / M_Y, pn = Math.hypot(px * M_X, py * M_Y);
+            D.slice(0, 4).forEach(function (q, k) { var o = (k - 1.5) * 0.7 / pn; setPos(q, wx + px * o, wyy + py * o); hold(q, tk2); go(q, tk2 + 0.45, wx + px * o, wyy + py * o, 1); });
+            D.slice(4).forEach(function (q, k) { setPos(q, 88 + (k % 2) * 3, 34 + 8 * k); });
+            A.filter(function (q) { return q !== who; }).slice(-4).forEach(function (q, k) { setPos(q, 87 + (k % 2) * 2.5, 36 + 9 * k); hold(q, tk2); go(q, tk2 + 1.3, 92, 38 + 8 * k, 6.5); });
+            gy = 50 + (fy > 50 ? -1 : 1) * (3.6 + rnd() * 1.1); gz = info.low ? 0.3 : 1.85;
+            B.push([tk2, fx, fy, 0, 'c', 2.9]);
+            shotFrom = null; shotT = tk2;
+            B.push([tg, 100.6, gy, gz, 'c', 2.9, fy > 50 ? -2.5 : 2.5]);
+            if (gkD >= 0) { setPos(gkD, 98.8, 50 + (fy > 50 ? 1.5 : -1.5)); gkDive = [99.2, gy]; }
+        } else if (T === 'mano_a_mano') {
+            var line = 80 + rnd() * 3, tp = tg - 3.3, sy = 50 + ys * (6 + rnd() * 10), ry = 50 + ys * (3 + rnd() * 5);
+            var deep = info.type === 'contraataque' ? 14 : 0;
+            setPos(helper, 63 - deep, 50 - ys * 10); go(helper, tp - 0.05, 66 - deep * 0.6, 50 - ys * 8, 6);
+            B.push([0, 63 - deep, 50 - ys * 10, 0, 'p', helper], [tp, 0, 0, 0, 'p', helper]);
+            setPos(who, line - 3 - deep * 0.3, sy); hold(who, tp - 0.4);
+            go(who, tp + 1.15, line + 6, ry, 8.8); go(who, tg - 0.75, 90.5, 50 + (ry - 50) * 0.6, 6.5);
+            B.push([tp + 1.15, line + 6.8, ry, 0, 'g'], [tp + 1.2, 0, 0, 0, 'p', who], [tg - 0.75, 0, 0, 0, 'p', who]);
+            D.filter(function (q) { return tl.figs[q].pos === 'DF'; }).forEach(function (q, k, arr) {
+                var y = 30 + 40 * k / Math.max(1, arr.length - 1);
+                setPos(q, line, y); hold(q, tp - 0.2);
+                go(q, tg - 0.6, line + 7 + rnd() * 2, y + (ry - y) * 0.6, 8.2);
+            });
+            if (gkD >= 0) { setPos(gkD, 98.5, 50); hold(gkD, tp + 0.6); go(gkD, tg - 0.75, 95.4, 50 + (ry - 50) * 0.5, 5); gkDive = info.lob ? [96.5, 50 + (ry - 50) * 0.5] : [95, 50 + (ry - 50) * 0.5 - ys * 2.8]; }
+            shotFrom = null; shotT = tg - 0.75;
+            if (info.lob) { gy = 50 + ys * 1.5; gz = 1.4; B.push([tg, 100.6, gy, gz, 'a', 3.3]); }
+            else { gy = 50 - ys * 3.5; gz = 0.25; B.push([tg, 100.6, gy, gz, 'g']); }
+        } else if (T === 'lejano' || T === 'individual' || T === 'area') {
+            var far = T === 'lejano' && info.type === 'lejano', indiv = T === 'individual';
+            var sx = far ? 74.5 + rnd() * 2 : T === 'area' ? 86 + rnd() * 3 : 84 + rnd() * 2;
+            var syy = 50 + ys * (far ? 4 + rnd() * 12 : 3 + rnd() * 8);
+            var ts = tg - (far ? 0.95 : 0.55);
+            var tr = ts - (indiv ? 2.6 : T === 'area' ? 0.2 : 0.85), tp2 = tr - (T === 'area' ? 0.75 : 0.95);
+            if (T === 'area') {
+                // Pase atrás desde línea de fondo.
+                setPos(helper, 90, wy); go(helper, tp2, 96.5, ys > 0 ? 82 : 18, 6.5);
+                B.push([0, 90, wy, 0, 'p', helper], [tp2, 0, 0, 0, 'p', helper], [tr, sx, syy, 0, 'g']);
+                B.push([ts, sx, syy, 0.05, 'g']);
+                setPos(who, sx - 7, syy - ys * 6); hold(who, tp2 - 0.6); go(who, tr, sx - 0.4, syy, 8);
+                var mk2 = nearest(D, sx, syy, []); if (mk2 >= 0) { setPos(mk2, sx + 2, syy + ys * 7); hold(mk2, tp2); go(mk2, ts + 0.1, sx + 1.5, syy + ys * 1.8, 7.5); }
+            } else if (indiv) {
+                var ix = sx - 13;
+                setPos(helper, ix - 9, syy + ys * 14); hold(helper, tp2 - 0.6);
+                B.push([0, ix - 9, syy + ys * 14, 0, 'p', helper], [tp2, 0, 0, 0, 'p', helper], [tr, ix + 0.6, syy - ys * 3, 0, 'g']);
+                setPos(who, ix - 4, syy - ys * 5); hold(who, tp2 - 0.3); go(who, tr, ix, syy - ys * 3, 6);
+                go(who, tr + 1.2, ix + 7, syy + ys * 2, 6.8); go(who, ts - 0.05, sx - 0.5, syy, 6.8);
+                B.push([tr + 0.05, 0, 0, 0, 'p', who], [ts, 0, 0, 0, 'p', who]);
+                var beat = nearest(D, ix + 7, syy, []); if (beat >= 0) { setPos(beat, ix + 9, syy + ys * 1); hold(beat, tr); go(beat, tr + 1.1, ix + 7.5, syy + ys * 0.8, 6); go(beat, ts + 0.4, ix + 10, syy + ys * 2.5, 7.5); }
+            } else {
+                setPos(helper, sx - 10, syy + ys * 16); hold(helper, tp2 - 0.6);
+                B.push([0, sx - 10, syy + ys * 16, 0, 'p', helper], [tp2, 0, 0, 0, 'p', helper], [tr, sx - 1.2, syy, 0, 'g']);
+                setPos(who, sx - 4.5, syy - ys * 3); hold(who, tp2 - 0.3); go(who, tr, sx - 1.6, syy, 5.5);
+                B.push([tr + 0.05, 0, 0, 0, 'p', who], [ts, 0, 0, 0, 'p', who]);
+                var cl = nearest(D, sx + 6, syy, []); if (cl >= 0) { setPos(cl, sx + 9, syy + ys * 2); hold(cl, tr - 0.2); go(cl, ts + 0.05, sx + 3.4, syy + ys * 0.6, 7.5); }
+            }
+            gy = 50 + (info.near ? ys : -ys) * (2.8 + rnd() * 1.9);
+            if (far && !info.low) gz = info.high ? 2.0 : 0.6 + rnd() * 1.4;
+            if (T === 'area' && !info.high) gz = 0.3 + rnd() * 0.5;
+            shotT = ts;
+            B.push([tg, 100.6, gy, gz, far && gz > 1 ? 'a' : 'g', far ? 0.8 : 0.3]);
+            if (gkD >= 0) { setPos(gkD, far ? 97.5 : 98.6, 50 + (syy - 50) * 0.15); hold(gkD, ts); gkDive = [99, gy]; }
+        } else return -1;
+        // Disparo genérico (si la plantilla no lo ha añadido).
+        if (shotFrom) B.push([tg, 100.6, gy, gz, info.lob ? 'a' : 's', info.lob ? 2.4 : 0]);
+        // Portero: estirada al disparo.
+        if (gkD >= 0 && gkDive) {
+            var last = K[gkD][K[gkD].length - 1];
+            if (last[0] < shotT + 0.05) K[gkD].push([shotT + 0.05, last[1], last[2]]);
+            go(gkD, Math.max(tg + 0.05, shotT + 0.45), gkDive[0], gkDive[1], 9);
+            hold(gkD, tg + 0.9); go(gkD, tE, 98.2, 50, 2);
+        }
+        // Red: el balón se queda dentro.
+        B.push([tg + 0.25, 101.6, 50 + (gy - 50) * 0.9, Math.min(gz, 0.9), 'g'], [tg + 0.9, 101.8, 50 + (gy - 50) * 0.85, 0, 'g']);
+        // Resto: siguen la jugada con suavidad; celebración del gol.
+        var bxAt = function (t) { for (var q = B.length - 1; q >= 0; q--) if (B[q][0] <= t && B[q][4] !== 'p') return [B[q][1], B[q][2]]; return [85, 50]; };
+        var cel = [Math.min(98, (shotFrom ? shotFrom[0] : 90) + 5), ys > 0 ? 96 : 4];
+        A.concat(D).forEach(function (q) {
+            if (K[q].length > 1 || q === who) return;
+            var p = at(q), b = bxAt(tg - 1);
+            var isA = tl.figs[q].side === atk;
+            go(q, tg - 0.2, p[0] + (isA ? 2.5 : 1.5) + (b[0] - p[0]) * 0.08, p[1] + (b[1] - p[1]) * 0.18, 4.5);
+        });
+        A.forEach(function (q) {
+            if (q === who) return;
+            hold(q, tg + 0.5);
+            go(q, tE, cel[0] - 2 - rnd() * 3, cel[1] - ys * (2 + rnd() * 5), tl.figs[q].pos === 'DF' ? 4.5 : 6.5);
+        });
+        if (!own) { hold(who, tg + 0.35); go(who, tE, cel[0], cel[1], 7.2); }
+        D.forEach(function (q) { if (own && q === who) return; hold(q, tg + 0.3); var p = at(q); go(q, tE, p[0] - 1, p[1] + (50 - p[1]) * 0.1, 1.2); });
+        if (own) { hold(who, tg + 0.3); go(who, tE, at(who)[0] - 2, at(who)[1], 1.5); }
+        if (gkA >= 0) { hold(gkA, tg); go(gkA, tE, 34, 50, 3); }
+        if (ref >= 0) { if (!K[ref]) K[ref] = [[0, 70, 50 - ys * 22]]; var rp = at(ref); go(ref, tg, Math.max(rp[0], 78), 50 - ys * 22, 5); go(ref, tE, 74, 50 - ys * 18, 3); }
+        // Pelota: muestreo por tramos.
+        function ballAt(t) {
+            var j = 0;
+            while (j < B.length - 1 && B[j + 1][0] < t) j++;
+            var a = B[j], b = B[Math.min(B.length - 1, j + 1)];
+            function pos(e, tt) {
+                if (e[4] === 'p') { var q = e[5], pp = kfAt(K[q], tt), pq = kfAt(K[q], tt + 0.15), dx = (pq[0] - pp[0]) * 7, dy = (pq[1] - pp[1]) * 7;
+                    var l = Math.hypot(dx, dy); return l > 0.05 ? [pp[0] + dx / l * 0.9, pp[1] + dy / l * 0.9 * M_X / M_Y * 0.5, 0] : [pp[0] + 0.7, pp[1], 0]; }
+                return [e[1], e[2], e[3]];
+            }
+            if (t <= a[0] || a === b) return pos(a, Math.max(t, a[0]));
+            var pa = pos(a, a[0]), pbb = pos(b, t), u = (t - a[0]) / Math.max(1e-6, b[0] - a[0]);
+            if (b[4] === 'p') { if (a[4] === 'p' && a[5] === b[5]) return pos(b, t); pbb = pos(b, b[0]); }
+            var m = b[4], uu = m === 'g' ? u * (1.2 - 0.2 * u) : u;                  // raso: algo más lento al final
+            var x = pa[0] + (pbb[0] - pa[0]) * uu, y = pa[1] + (pbb[1] - pa[1]) * uu;
+            var z = pa[2] + (pbb[2] - pa[2]) * u;
+            if (m === 'a' || m === 'c') z += 4 * (b[5] || 2) * u * (1 - u);
+            if (m === 'c') y += (b[6] || 0) * 4 * u * (1 - u);          // efecto de la falta
+            return [x, y, Math.max(0, z)];
+        }
+        // Volcado al tramo de la línea temporal (con copia para restaurar).
+        var a0 = s0, n = endS - s0 + 1;
+        tplSave = { tl: tl, a: a0, X: tl.X.slice(a0 * N, (a0 + n) * N), Y: tl.Y.slice(a0 * N, (a0 + n) * N), V: tl.V.slice(a0 * N, (a0 + n) * N), F: tl.F.slice(a0 * N, (a0 + n) * N),
+            BX: tl.BX.slice(a0, a0 + n), BY: tl.BY.slice(a0, a0 + n), BH: tl.BH.slice(a0, a0 + n), BS: tl.BS.slice(a0, a0 + n), BO: tl.BO.slice(a0, a0 + n) };
+        function mx(x) { return dir > 0 ? x : 100 - x; }
+        function my(y) { return dir > 0 ? y : 100 - y; }
+        var prevP = [];
+        for (var s = a0; s < a0 + n; s++) {
+            var t = (s - a0) * SAMPLE_DT;
+            for (i = 0; i < N; i++) {
+                var k2 = s * N + i;
+                if (tl.figs[i].type === 'player') tl.V[k2] = tl.V[gS * N + i];
+                if (!K[i] || !tl.V[k2]) continue;
+                var p2 = kfAt(K[i], t), pv = prevP[i];
+                // Tope de 9 m/s (las curvas suaves pueden pasarse un poco en los cambios de ritmo).
+                if (pv) { var dm = Math.hypot((p2[0] - pv[0]) * M_X, (p2[1] - pv[1]) * M_Y), lim = 9 * SAMPLE_DT;
+                    if (dm > lim) p2 = [pv[0] + (p2[0] - pv[0]) * lim / dm, pv[1] + (p2[1] - pv[1]) * lim / dm]; }
+                prevP[i] = p2;
+                tl.X[k2] = mx(p2[0]); tl.Y[k2] = my(p2[1]); tl.F[k2] = 0;
+            }
+            var bp = ballAt(t);
+            tl.BX[s] = mx(bp[0]); tl.BY[s] = my(bp[1]); tl.BH[s] = bp[2];
+            tl.BS[s] = t > tg ? 1 : t >= shotT ? 4 : 2; tl.BO[s] = -1;
+        }
+        return a0;
     }
 
     /* ---- Reproducción: solo interpola la línea temporal ---- */
@@ -5942,7 +6226,7 @@
             pb.sad = sad;
         }
         if (tl.events && pb.lastS >= 0 && !pb.snap && s > pb.lastS && s - pb.lastS < 25) {
-            for (var ei = 0; ei < tl.events.length; ei++) { var ev = tl.events[ei]; if (ev.s > pb.lastS && ev.s <= s) { showTag(ev); fillFromEvent(ev, vseg); } }
+            for (var ei = 0; ei < tl.events.length; ei++) { var ev = tl.events[ei]; if (ev.s > pb.lastS && ev.s <= s) { if (!tplSave) showTag(ev); fillFromEvent(ev, vseg); } }
             fillFromBall(vseg, pb.lastS, s);
         }
         if (tl.reacts && pb.lastS >= 0 && !pb.snap && s > pb.lastS && s - pb.lastS < 25) {
@@ -5996,7 +6280,6 @@
         // Balón: interpolación lineal (los botes y los remates no se suavizan de más).
         var k2 = Math.min(k + 1, hi), u = k2 > k ? s - k : 0;
         var bx = lerp(tl.BX[k], tl.BX[k2], u), by = lerp(tl.BY[k], tl.BY[k2], u), bh = lerp(tl.BH[k], tl.BH[k2], u);
-        if (tl.coordStats) coordHud(tl, k);
         var own = tl.BO[k];
         if (own >= 0 && tl.BS[k] === 0 && tl.V[k * N + own]) {
             // pegado al pie del poseedor tal y como se dibuja (incluido su desfase)
@@ -6311,7 +6594,7 @@
     }
 
     function onSliderInput() {
-        dragging = true; pb.replay = null;
+        dragging = true; endReplay();
         var d = data();
         if (!d) return;
         if (d.started && !d.paused && !d.finished && typeof window.togglePause === 'function' && !sliderPausedByUs) {
@@ -6793,7 +7076,7 @@
         keepViewOnReset = false;
         var play = currentPlay(d);
         if (pb.replay) {
-            if (d.started && !d.paused && !d.finished) { pb.replay = null; lastPlayIndex = -1; }   // al reanudar, vuelve a donde iba la narración
+            if (d.started && !d.paused && !d.finished) { endReplay(); lastPlayIndex = -1; }   // al reanudar, vuelve a donde iba la narración
             else return;
         }
         if (useTimeline(d, matchId)) {
@@ -6845,7 +7128,6 @@
         if (tlFailed === matchId) return false;
         try {
             tl = buildTimeline(d); tlData = d;
-            if (coordsData) { try { applyCoords(tl, coordsData, buildPlays(d)); } catch (e) { coordsMsg('No se pudieron aplicar las coordenadas: ' + e.message); } }
             tl.matchId = matchId;
             ensureMotor();
             tlBuildNodes(d);
@@ -6864,7 +7146,7 @@
     }
 
     function resetView() {
-        pb.replay = null;
+        endReplay();
         if (keepViewOnReset) {
             // Reinicio provocado por el deslizador (salto a una jugada): el campo ya muestra esa jugada,
             // así que se conserva todo para que no parpadee ni salte al terminar el avance rápido.
@@ -6957,12 +7239,16 @@
             var gSeg = tl.segByPlay[hit.i], pSeg = hit.i > 0 ? tl.segByPlay[hit.i - 1] : null;
             if (d.started && !d.paused && !d.finished && typeof window.togglePause === 'function') window.togglePause();
             var startS = pSeg && !pSeg.jumpFlip && !gSeg.jumpFlip ? pSeg.s0 : gSeg.s0;
+            // S42: animación por tipo de gol; si no hay plantilla, se repite el tramo original.
+            var tplS = -1, gi = goalInfo(hit.text);
+            try { tplS = applyGoalTemplate(hit, gSeg, startS, segLimit(gSeg), player); } catch (e) { restoreGoalTemplate(); tplS = -1; }
+            if (tplS >= 0) startS = tplS;
             pb.seg = gSeg; pb.s = startS; pb.lastS = startS; pb.off.fill(0); pb.boff = [0, 0]; pb.snap = true; pb.hidden = {};
-            pb.replay = { end: segLimit(gSeg), done: false };
+            pb.replay = { end: tplS >= 0 ? tplEnd : segLimit(gSeg), done: false };
             lastPlayIndex = gSeg.i;
             showBanner('Repetición');
             if (ui.min) ui.min.textContent = 'Repetición · ' + hit.minute + "'";
-            if (ui.caption) ui.caption.innerHTML = '<span class="campo-kind goal">Repetición</span> ' + escapeHtml(summarize(hit.text));
+            if (ui.caption) ui.caption.innerHTML = '<span class="campo-kind goal">Repetición' + (tplS >= 0 && GOAL_LABEL[gi.type] ? ' · ' + GOAL_LABEL[gi.type] : '') + '</span> ' + escapeHtml(replayCaption(hit));
             return true;
         }
         if (hit.i === 0) {
@@ -7190,7 +7476,6 @@
             return { seg: sg.i, kind: sg.kind };
         },
         debugScoreAt: function (s) { var d = data(); return d ? String(tlScoreText(s, d) || '').replace(/\s*\(.*\)/, '').replace(/\s/g, '') : null; },
-        setCoords: function (c) { coordsData = c || null; tl = null; tlFailed = ''; hudLast = -1; if (hudEl && hudEl.parentNode) hudEl.parentNode.removeChild(hudEl); hudEl = null; },
         debugTl: function () { var d = data(); return { tl: tl, pb: pb, plays: d ? buildPlays(d) : [], d: d, M_X: M_X, M_Y: M_Y, PITCH: PITCH, nodeScale: nodeScale }; },
         debugBuild: function () { var t0 = performance.now(); buildTimeline(tlData); return Math.round(performance.now() - t0); },
         debugBall: function (a, b) {

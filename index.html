@@ -863,6 +863,8 @@
         body.match-started .alternate-colors-container { display: none !important; }
         .scorers-list { font-size: 11px; line-height: 1.35; opacity: 0.75; margin-top: 4px; font-style: italic; }
         .scorers-list div { animation: sbRedIn 0.5s ease-out; }
+        .scorer-replay { display: inline-flex; vertical-align: -2px; margin-left: 4px; cursor: pointer; color: inherit; opacity: 0.8; font-style: normal; }
+        .scorer-replay:hover, .scorer-replay:focus { opacity: 1; transform: scale(1.15); }
         .sb-reds { position: absolute; top: 6px; display: flex; gap: 3px; pointer-events: none; }
         .sb-reds.home { left: 8px; } .sb-reds.away { right: 8px; }
         .sb-reds svg { width: 11px; height: 15px; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.5)); animation: sbRedIn 0.4s ease-out; }
@@ -3163,7 +3165,6 @@
                 </div>
                 <div id="halftime-score"></div>
                 <div id="period-resume-wrap" hidden><button type="button" id="period-resume" onclick="resumeAfterBreak()"></button></div>
-                <div id="campo-open-wrap"><button type="button" id="campo-open-btn" onclick="openCampoView()" title="Abrir la Vista Dinámica a pantalla completa">Vista Dinámica <span class="tab-beta">Beta</span></button></div>
                 <div id="minute"></div>
                 <div id="match-status">
                     <div id="narration"></div>
@@ -3388,12 +3389,6 @@
             <label style="display: flex; align-items: center; gap: 5px; font-weight: normal;">
                 <input type="radio" name="lineupViewMode" value="visual" checked> Visuales
             </label>
-        </div>
-
-        <label style="margin-top: 4px;">Archivo de coordenadas <span style="font-weight: 600; opacity: 0.7; font-size: 12px;">(BETA, esms_real t515)</span></label>
-        <div id="coords-file-row" style="display: flex; flex-direction: column; gap: 6px; margin-bottom: 20px;">
-            <input type="file" id="coordsFile" accept=".json,.gz,application/json,application/gzip" title="Carga el .coords.json o .coords.json.gz del mismo partido">
-            <p id="coordsStatus" style="margin: 0; font-size: 12px; line-height: 1.4; opacity: 0.85;">Carga el informe y después su archivo .coords.json.gz (o .json) para que la Vista 2D use las posiciones reales del simulador. Sin archivo, la Vista 2D funciona como siempre.</p>
         </div>
 
         <!-- Nueva sección Imágenes de escudos -->
@@ -7966,7 +7961,12 @@
         function renderScorers() {
             ['home', 'away'].forEach(k => {
                 const el = document.getElementById('scorers-' + k);
-                if (el) el.innerHTML = shownScorers[k].map(g => `<div>${g.text}</div>`).join('');
+                // S42: icono junto a cada goleador: abre el campo y repite ese gol (como en Eventos).
+                if (el) el.innerHTML = shownScorers[k].map(g => {
+                    const lb = g.ev && (g.ev.label || g.ev.minute);
+                    const ic = lb != null && lb !== 999 ? `<a class="scorer-replay" role="button" tabindex="0" title="Ver la repetición del gol" aria-label="Ver la repetición del gol" onclick="watchGoal2D('${lb}', '${popupArg(g.ev.player || '')}')"><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><rect x="2.5" y="6" width="19" height="13" rx="2.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 2.5l4 3.5 4-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.2 9.6v5.8l4.8-2.9z" fill="currentColor"/></svg></a>` : '';
+                    return `<div>${g.text}${ic}</div>`;
+                }).join('');
             });
         }
         function addScorer(side) {
@@ -9069,37 +9069,5 @@
     <div id="campo-root"></div>
     <script src="campo.js"></script>
 
-<script>
-/* S40: carga del archivo de coordenadas (.json o .gz) */
-(function () {
-    var inp = document.getElementById('coordsFile'); if (!inp) return;
-    function msg(t) { var el = document.getElementById('coordsStatus'); if (el) el.textContent = t; }
-    async function gunzipText(file) {
-        var buf = new Uint8Array(await file.arrayBuffer());
-        if (!(buf[0] === 0x1f && buf[1] === 0x8b)) return new TextDecoder().decode(buf);
-        if (typeof DecompressionStream !== 'undefined') {
-            var ds = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
-            return await new Response(ds).text();
-        }
-        if (window.pako) return window.pako.ungzip(buf, { to: 'string' });
-        try {   // alternativa: pako desde CDN
-            await new Promise(function (ok, ko) { var s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js'; s.onload = ok; s.onerror = ko; document.head.appendChild(s); });
-            return window.pako.ungzip(buf, { to: 'string' });
-        } catch (e) { throw new Error('este navegador no puede descomprimir .gz; descomprímelo y carga el .json'); }
-    }
-    inp.addEventListener('change', async function () {
-        var f = inp.files && inp.files[0];
-        if (!f) { if (window.Campo && Campo.setCoords) Campo.setCoords(null); msg('Sin archivo de coordenadas: la Vista 2D funciona como siempre.'); return; }
-        msg('Leyendo ' + f.name + '…');
-        try {
-            var t0 = performance.now(), c = JSON.parse(await gunzipText(f));
-            if (!c.frames || !c.frames.length) throw new Error('no es un archivo de coordenadas');
-            window.__coordsFile = c;
-            if (window.Campo && Campo.setCoords) Campo.setCoords(c);
-            msg('Cargado: ' + (c.match || f.name) + ' · ' + c.frames.length + ' fotogramas (' + Math.round(performance.now() - t0) + ' ms). Abre la Vista 2D y pulsa Comenzar.');
-        } catch (e) { if (window.Campo && Campo.setCoords) Campo.setCoords(null); msg('Error: ' + e.message); }
-    });
-})();
-</script>
 </body>
 </html>
