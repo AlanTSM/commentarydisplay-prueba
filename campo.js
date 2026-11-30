@@ -5619,6 +5619,63 @@
             fixedPasses: segs.reduce(function (a, sg) { return a + (sg.fixed || 0); }, 0) };
     }
 
+    /* ---- S40: archivo de coordenadas de esms_real (.coords.json / .gz) ---- */
+    var coordsData = null;
+    function coordsMsg(t) { var el = document.getElementById('coordsStatus'); if (el) el.textContent = t; }
+    function normName(n) { return String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+    function applyCoords(T, C) {
+        var Fr = C.frames || [], nF = Fr.length; if (nF < 2) throw new Error('archivo sin fotogramas');
+        var N = T.N, S = T.S, idx = {}, hit = 0, figOf = {};
+        T.figs.forEach(function (f, i) { if (f.type === 'player') figOf[f.side + '|' + normName(f.name)] = i; });
+        // índice jugador -> posiciones por fotograma
+        var P = {};
+        Fr.forEach(function (fr, j) { (fr.players || []).forEach(function (p) { var fi = figOf[p.team + '|' + normName(p.name)]; if (fi == null) return; if (!P[fi]) { P[fi] = new Float32Array(nF * 2).fill(NaN); hit++; } P[fi][j * 2] = p.x; P[fi][j * 2 + 1] = p.y; }); });
+        if (hit < 14) throw new Error('el archivo no casa con este informe (' + hit + ' jugadores reconocidos)');
+        // tiempo de la línea temporal (pasos) -> tiempo del archivo: tramo a tramo por jugada narrada
+        var segP = T.segs.filter(function (g) { return g.i >= 0 && g.s0 != null; }), plP = C.plays || [], kn = [[0, 0]];
+        for (var j = 0; j < Math.min(segP.length, plP.length); j++) { var a = segP[j].s0, b = plP[j].t0, L = kn[kn.length - 1]; if (a > L[0] && b > L[1]) kn.push([a, b]); }
+        var tEnd = Fr[nF - 1].t; if (S - 1 > kn[kn.length - 1][0]) kn.push([S - 1, tEnd]);
+        var ki = 0, ref = T.fidx.REF, fade = new Uint8Array(S), CS = new Int16Array(S * 16);
+        var cr = function (p0, p1, p2, p3, u) { return 0.5 * ((2 * p1) + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (-p0 + 3 * p1 - 3 * p2 + p3) * u * u * u); };
+        for (var s = 0; s < S; s++) {
+            while (ki < kn.length - 2 && s > kn[ki + 1][0]) ki++;
+            var A = kn[ki], B = kn[Math.min(ki + 1, kn.length - 1)], t = B[0] > A[0] ? A[1] + (s - A[0]) / (B[0] - A[0]) * (B[1] - A[1]) : A[1];
+            var f = Math.max(0, Math.min(nF - 2, Math.floor(t / (C.dt || 1)))), u = Math.max(0, Math.min(1, t / (C.dt || 1) - f));
+            var f0 = Math.max(0, f - 1), f2 = f + 1, f3 = Math.min(nF - 1, f + 2), cut = Fr[f].period !== Fr[f2].period;
+            if (cut) { u = u < 0.5 ? 0 : 1; fade[s] = 1; }
+            for (var fi in P) {
+                var Q = P[fi], x1 = Q[f * 2], x2 = Q[f2 * 2];
+                if (isNaN(x1) && isNaN(x2)) { T.V[s * N + (+fi)] = 0; continue; }
+                if (isNaN(x1)) { x1 = x2; } if (isNaN(x2)) { x2 = x1; }
+                var y1 = isNaN(Q[f * 2 + 1]) ? Q[f2 * 2 + 1] : Q[f * 2 + 1], y2 = isNaN(Q[f2 * 2 + 1]) ? y1 : Q[f2 * 2 + 1];
+                var x0 = isNaN(Q[f0 * 2]) ? x1 : Q[f0 * 2], y0 = isNaN(Q[f0 * 2 + 1]) ? y1 : Q[f0 * 2 + 1], x3 = isNaN(Q[f3 * 2]) ? x2 : Q[f3 * 2], y3 = isNaN(Q[f3 * 2 + 1]) ? y2 : Q[f3 * 2 + 1];
+                T.X[s * N + (+fi)] = cut ? (u ? x2 : x1) : cr(x0, x1, x2, x3, u); T.Y[s * N + (+fi)] = cut ? (u ? y2 : y1) : cr(y0, y1, y2, y3, u); T.V[s * N + (+fi)] = 1; T.F[s * N + (+fi)] = 0;
+            }
+            var b1 = Fr[f].ball, b2 = Fr[f2].ball; T.BX[s] = b1.x + (b2.x - b1.x) * u; T.BY[s] = b1.y + (b2.y - b1.y) * u; T.BH[s] = (b1.z + (b2.z - b1.z) * u) || 0;
+            if (ref != null && Fr[f].ref) { T.X[s * N + ref] = Fr[f].ref.x + (Fr[f2].ref.x - Fr[f].ref.x) * u; T.Y[s * N + ref] = Fr[f].ref.y + (Fr[f2].ref.y - Fr[f].ref.y) * u; }
+            var st = (u < 0.5 ? Fr[f] : Fr[f2]).stats || []; for (var q = 0; q < 16; q++) CS[s * 16 + q] = st[q] || 0;
+        }
+        // jugadores del informe que no están en el archivo: ocultos
+        T.figs.forEach(function (fg, i) { if (fg.type === 'player' && !P[i]) for (var s2 = 0; s2 < S; s2++) T.V[s2 * N + i] = 0; });
+        T.coordStats = CS; T.coordFade = fade; T.coordsOn = true;
+        coordsMsg('Coordenadas aplicadas: ' + hit + ' jugadores, ' + nF + ' fotogramas.');
+    }
+    var hudEl = null, hudLast = -1;
+    function coordHud(T, k) {
+        if (k === hudLast) return; hudLast = k;
+        var host = document.querySelector('.campo-player'); host = host && host.closest('svg') ? host.closest('svg').parentNode : (host ? host.parentNode : null);
+        if (!host) return;
+        if (!hudEl || hudEl.parentNode !== host) {
+            hudEl = document.createElement('div'); hudEl.className = 'campo-coords-hud';
+            hudEl.style.cssText = 'position:absolute;left:50%;top:4px;transform:translateX(-50%);background:rgba(0,0,0,.62);color:#fff;font:600 11px/1.35 Roboto,sans-serif;padding:3px 8px;border-radius:6px;z-index:30;pointer-events:none;white-space:nowrap;transition:opacity .4s';
+            if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+            host.appendChild(hudEl);
+        }
+        var c = T.coordStats, b = k * 16, r = function (i) { return c[b + i] + '-' + c[b + 8 + i]; };
+        hudEl.textContent = 'Remates ' + r(0) + ' · A puerta ' + r(1) + ' · Córners ' + r(2) + ' · Faltas ' + r(3) + ' · F. juego ' + r(4) + ' · Amarillas ' + r(5) + ' · Rojas ' + r(6) + ' · Posesión ' + c[b + 7] + '%-' + c[b + 15] + '%';
+        host.style.transition = 'opacity .35s'; host.style.opacity = T.coordFade[k] ? '0.25' : '';
+    }
+
     /* ---- Reproducción: solo interpola la línea temporal ---- */
     var tlNodes = null;
 
@@ -5880,6 +5937,7 @@
         // Balón: interpolación lineal (los botes y los remates no se suavizan de más).
         var k2 = Math.min(k + 1, hi), u = k2 > k ? s - k : 0;
         var bx = lerp(tl.BX[k], tl.BX[k2], u), by = lerp(tl.BY[k], tl.BY[k2], u), bh = lerp(tl.BH[k], tl.BH[k2], u);
+        if (tl.coordStats) coordHud(tl, k);
         var own = tl.BO[k];
         if (own >= 0 && tl.BS[k] === 0 && tl.V[k * N + own]) {
             // pegado al pie del poseedor tal y como se dibuja (incluido su desfase)
@@ -6728,6 +6786,7 @@
         if (tlFailed === matchId) return false;
         try {
             tl = buildTimeline(d); tlData = d;
+            if (coordsData) { try { applyCoords(tl, coordsData); } catch (e) { coordsMsg('No se pudieron aplicar las coordenadas: ' + e.message); } }
             tl.matchId = matchId;
             ensureMotor();
             tlBuildNodes(d);
@@ -7072,6 +7131,7 @@
             return { seg: sg.i, kind: sg.kind };
         },
         debugScoreAt: function (s) { var d = data(); return d ? String(tlScoreText(s, d) || '').replace(/\s*\(.*\)/, '').replace(/\s/g, '') : null; },
+        setCoords: function (c) { coordsData = c || null; tl = null; tlFailed = ''; hudLast = -1; if (hudEl && hudEl.parentNode) hudEl.parentNode.removeChild(hudEl); hudEl = null; },
         debugTl: function () { var d = data(); return { tl: tl, pb: pb, plays: d ? buildPlays(d) : [], d: d, M_X: M_X, M_Y: M_Y, PITCH: PITCH, nodeScale: nodeScale }; },
         debugBuild: function () { var t0 = performance.now(); buildTimeline(tlData); return Math.round(performance.now() - t0); },
         debugBall: function (a, b) {
