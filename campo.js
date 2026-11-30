@@ -5623,26 +5623,71 @@
     var coordsData = null;
     function coordsMsg(t) { var el = document.getElementById('coordsStatus'); if (el) el.textContent = t; }
     function normName(n) { return String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
-    function applyCoords(T, C) {
+    function applyCoords(T, C, plays) {
         var Fr = C.frames || [], nF = Fr.length; if (nF < 2) throw new Error('archivo sin fotogramas');
-        var N = T.N, S = T.S, idx = {}, hit = 0, figOf = {};
+        var N = T.N, S = T.S, hit = 0, figOf = {}, DT = C.dt || 1;
         T.figs.forEach(function (f, i) { if (f.type === 'player') figOf[f.side + '|' + normName(f.name)] = i; });
-        // índice jugador -> posiciones por fotograma
         var P = {};
         Fr.forEach(function (fr, j) { (fr.players || []).forEach(function (p) { var fi = figOf[p.team + '|' + normName(p.name)]; if (fi == null) return; if (!P[fi]) { P[fi] = new Float32Array(nF * 2).fill(NaN); hit++; } P[fi][j * 2] = p.x; P[fi][j * 2 + 1] = p.y; }); });
         if (hit < 14) throw new Error('el archivo no casa con este informe (' + hit + ' jugadores reconocidos)');
-        // tiempo de la línea temporal (pasos) -> tiempo del archivo: tramo a tramo por jugada narrada
-        var segP = T.segs.filter(function (g) { return g.i >= 0 && g.s0 != null; }), plP = C.plays || [], kn = [[0, 0]];
-        for (var j = 0; j < Math.min(segP.length, plP.length); j++) { var a = segP[j].s0, b = plP[j].t0, L = kn[kn.length - 1]; if (a > L[0] && b > L[1]) kn.push([a, b]); }
-        var tEnd = Fr[nF - 1].t; if (S - 1 > kn[kn.length - 1][0]) kn.push([S - 1, tEnd]);
-        var ki = 0, ref = T.fidx.REF, fade = new Uint8Array(S), CS = new Int16Array(S * 16);
+        // S41: reloj por tramos («montaje» de televisión). Cada jugada narrada se ancla a la misma jugada del archivo
+        // (mismo texto; el gol cae en el mismo instante) y se reproduce a ritmo casi real. Los minutos sin ocasiones
+        // muestran, a ritmo real, los segundos justo anteriores a la jugada siguiente, así que se entra en ella sin saltos.
+        // El tiempo que sobra (lo que el narrador comprime) se salta con un corte con fundido corto, nunca acelerando.
+        var plC = (C.plays || []).map(function (q) { return { t0: q.t0, t1: q.t1, key: normName((q.lines || [])[0] || '').slice(0, 28) }; });
+        var goalsC = (C.events || []).filter(function (e) { return e.type === 'goal'; }).map(function (e) { return e.t; });
+        var perStart = {}, perEnd = {}; Fr.forEach(function (fr) { if (perStart[fr.period] == null) perStart[fr.period] = fr.t; perEnd[fr.period] = fr.t; });
+        var perAt = function (t) { return Fr[Math.max(0, Math.min(nF - 1, Math.round(t / DT)))].period; };
+        var segs = T.segs.filter(function (g) { return g.i >= 0 && g.s0 != null && g.s1 != null && g.s1 > g.s0; }).sort(function (a, b) { return a.s0 - b.s0; });
+        var units = [], cur = 0, pj = 0, matched = 0;
+        segs.forEach(function (g) {
+            var s0 = Math.max(g.s0, cur); if (s0 >= g.s1) return;
+            if (s0 > cur) units.push({ s0: cur, s1: s0, period: g.period, play: false });
+            var pl = plays && plays[g.i], txt = pl ? normName(pl.text) : '', u = { s0: s0, s1: g.s1, period: g.period, play: false };
+            for (var q = pj; q < Math.min(plC.length, pj + 8); q++) if (plC[q].key.length >= 8 && txt.indexOf(plC[q].key) >= 0) {
+                pj = q + 1; matched++; u.play = true; u.a = plC[q].t0; u.e = Math.max(plC[q].t1, plC[q].t0 + 1);
+                if (g.goalS != null && g.goalS > s0 && g.goalS < g.s1) { var gt = goalsC.filter(function (t) { return t >= u.a - 1 && t <= u.e + 1; })[0]; if (gt != null) { u.gS = g.goalS; u.gt = gt; } }
+                break;
+            }
+            units.push(u); cur = g.s1;
+        });
+        if (cur < S) units.push({ s0: cur, s1: S, period: units.length ? units[units.length - 1].period : 1, play: false });
+        var tau = new Float32Array(S), pos = 0, tEnd = Fr[nF - 1].t;
+        var fill = function (u, t0, rate) { for (var s = u.s0; s < u.s1; s++) tau[s] = Math.min(tEnd, t0 + (s - u.s0) * SAMPLE_DT * rate); return Math.min(tEnd, t0 + (u.s1 - u.s0) * SAMPLE_DT * rate); };
+        for (var k = 0; k < units.length;) {
+            var u = units[k];
+            if (u.play) {
+                var t0 = Math.max(u.a, pos), dur = (u.s1 - u.s0) * SAMPLE_DT;
+                if (u.gS != null && u.gt > t0 && u.e > u.gt) {   // el gol del narrador = el gol del archivo
+                    for (var s = u.s0; s < u.s1; s++) tau[s] = s < u.gS ? t0 + (s - u.s0) / (u.gS - u.s0) * (u.gt - t0) : u.gt + (s - u.gS) / (u.s1 - u.gS) * (u.e - u.gt);
+                    pos = u.e;
+                } else pos = fill(u, t0, Math.max(0.6, Math.min(1.6, (u.e - t0) / dur)));
+                k++; continue;
+            }
+            // cadena de tramos sin jugada (del mismo periodo) hasta la siguiente jugada anclada
+            var k2 = k; while (k2 < units.length && !units[k2].play && units[k2].period === u.period) k2++;
+            var L = 0; for (var q2 = k; q2 < k2; q2++) L += (units[q2].s1 - units[q2].s0) * SAMPLE_DT;
+            var nx = k2 < units.length && units[k2].play ? units[k2] : null;
+            var B = nx && perAt(nx.a) === perAt(Math.max(pos, perStart[u.period] != null ? perStart[u.period] : pos)) ? Math.max(nx.a, pos) : null;
+            var newPer = k === 0 || u.period !== units[k - 1].period, ps = perStart[u.period], pe = perEnd[u.period];
+            var start, rate = 1;
+            if (newPer && ps != null && (B == null || B - ps >= L)) start = Math.max(pos, ps);   // saque inicial / tras el descanso
+            else if (B == null) start = pos;
+            else if (B - pos <= L * 1.6) { start = pos; rate = Math.max(0, B - pos) / Math.max(L, 0.2); }
+            else start = B - L;                     // corte al acabar la jugada anterior
+            for (var q3 = k; q3 < k2; q3++) start = fill(units[q3], start, rate);
+            if (B == null && pe != null) for (var s4 = units[k].s0; s4 < units[k2 - 1].s1; s4++) if (tau[s4] > pe) tau[s4] = Math.max(pe, pos);   // sin pasarse al periodo siguiente
+            pos = Math.max(pos, tau[units[k2 - 1].s1 - 1]); k = k2;
+        }
+        for (var s1 = 1; s1 < S; s1++) if (tau[s1] < tau[s1 - 1]) tau[s1] = tau[s1 - 1];
+        var ref = T.fidx.REF, fade = new Uint8Array(S), CS = new Int16Array(S * 16), cutAt = new Uint8Array(S);
         var cr = function (p0, p1, p2, p3, u) { return 0.5 * ((2 * p1) + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (-p0 + 3 * p1 - 3 * p2 + p3) * u * u * u); };
+        var perOf = function (t) { return Fr[Math.max(0, Math.min(nF - 1, Math.round(t / DT)))].period; };
         for (var s = 0; s < S; s++) {
-            while (ki < kn.length - 2 && s > kn[ki + 1][0]) ki++;
-            var A = kn[ki], B = kn[Math.min(ki + 1, kn.length - 1)], t = B[0] > A[0] ? A[1] + (s - A[0]) / (B[0] - A[0]) * (B[1] - A[1]) : A[1];
-            var f = Math.max(0, Math.min(nF - 2, Math.floor(t / (C.dt || 1)))), u = Math.max(0, Math.min(1, t / (C.dt || 1) - f));
+            var t = tau[s], f = Math.max(0, Math.min(nF - 2, Math.floor(t / DT))), u = Math.max(0, Math.min(1, t / DT - f));
             var f0 = Math.max(0, f - 1), f2 = f + 1, f3 = Math.min(nF - 1, f + 2), cut = Fr[f].period !== Fr[f2].period;
-            if (cut) { u = u < 0.5 ? 0 : 1; fade[s] = 1; }
+            if (cut) u = u < 0.5 ? 0 : 1;
+            if (s > 0 && (perOf(tau[s - 1]) !== perOf(t) || t - tau[s - 1] > 2.5)) { cutAt[s] = 1; for (var z = Math.max(0, s - 4); z < Math.min(S, s + 5); z++) fade[z] = 1; }
             for (var fi in P) {
                 var Q = P[fi], x1 = Q[f * 2], x2 = Q[f2 * 2];
                 if (isNaN(x1) && isNaN(x2)) { T.V[s * N + (+fi)] = 0; continue; }
@@ -5652,13 +5697,27 @@
                 T.X[s * N + (+fi)] = cut ? (u ? x2 : x1) : cr(x0, x1, x2, x3, u); T.Y[s * N + (+fi)] = cut ? (u ? y2 : y1) : cr(y0, y1, y2, y3, u); T.V[s * N + (+fi)] = 1; T.F[s * N + (+fi)] = 0;
             }
             var b1 = Fr[f].ball, b2 = Fr[f2].ball; T.BX[s] = b1.x + (b2.x - b1.x) * u; T.BY[s] = b1.y + (b2.y - b1.y) * u; T.BH[s] = (b1.z + (b2.z - b1.z) * u) || 0;
-            if (ref != null && Fr[f].ref) { T.X[s * N + ref] = Fr[f].ref.x + (Fr[f2].ref.x - Fr[f].ref.x) * u; T.Y[s * N + ref] = Fr[f].ref.y + (Fr[f2].ref.y - Fr[f].ref.y) * u; }
+            if (ref != null && Fr[f].ref) { T.X[s * N + ref] = Fr[f].ref.x + (Fr[f2].ref.x - Fr[f].ref.x) * u; T.Y[s * N + ref] = Fr[f].ref.y + (Fr[f2].ref.y - Fr[f].ref.y) * u; T.V[s * N + ref] = 1; }
             var st = (u < 0.5 ? Fr[f] : Fr[f2]).stats || []; for (var q = 0; q < 16; q++) CS[s * 16 + q] = st[q] || 0;
         }
+        // Tope de velocidad visual (jugadores 12 m/s, balón 45 m/s): si el reloj se reancla, se llega corriendo, no a saltos.
+        // Solo se salta de golpe en el cambio de campo (con fundido) o cuando un jugador entra al campo.
+        var lim = function (Xa, Ya, i0, stride, vmax, visA) {
+            var mx = vmax * SAMPLE_DT;
+            for (var s = 1; s < S; s++) {
+                var c = s * stride + i0, pv = (s - 1) * stride + i0;
+                if (cutAt[s] || (visA && (!visA[c] || !visA[pv]))) continue;
+                var dx = (Xa[c] - Xa[pv]) * M_X, dy = (Ya[c] - Ya[pv]) * M_Y, d = Math.hypot(dx, dy);
+                if (d > mx) { Xa[c] = Xa[pv] + dx / d * mx / M_X; Ya[c] = Ya[pv] + dy / d * mx / M_Y; }
+            }
+        };
+        for (var fk in P) lim(T.X, T.Y, +fk, N, 12, T.V);
+        if (ref != null) lim(T.X, T.Y, ref, N, 12, T.V);
+        lim(T.BX, T.BY, 0, 1, 50, null);
         // jugadores del informe que no están en el archivo: ocultos
         T.figs.forEach(function (fg, i) { if (fg.type === 'player' && !P[i]) for (var s2 = 0; s2 < S; s2++) T.V[s2 * N + i] = 0; });
-        T.coordStats = CS; T.coordFade = fade; T.coordsOn = true;
-        coordsMsg('Coordenadas aplicadas: ' + hit + ' jugadores, ' + nF + ' fotogramas.');
+        T.coordStats = CS; T.coordFade = fade; T.coordsOn = true; T.coordTau = tau;
+        coordsMsg('Coordenadas aplicadas: ' + hit + ' jugadores, ' + nF + ' fotogramas, ' + matched + ' jugadas sincronizadas.');
     }
     var hudEl = null, hudLast = -1;
     function coordHud(T, k) {
@@ -6786,7 +6845,7 @@
         if (tlFailed === matchId) return false;
         try {
             tl = buildTimeline(d); tlData = d;
-            if (coordsData) { try { applyCoords(tl, coordsData); } catch (e) { coordsMsg('No se pudieron aplicar las coordenadas: ' + e.message); } }
+            if (coordsData) { try { applyCoords(tl, coordsData, buildPlays(d)); } catch (e) { coordsMsg('No se pudieron aplicar las coordenadas: ' + e.message); } }
             tl.matchId = matchId;
             ensureMotor();
             tlBuildNodes(d);

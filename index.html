@@ -7616,8 +7616,18 @@
             const target = rewindStack[rewindStack.length - 5];
             const until = target.lineIndex - 1;
             isPaused = true;
-            if (until < 0) { resetSimulation(); return; }
+            // S41: si la Vista 2D estaba abierta, al terminar el avance silencioso se recoloca desde cero en la jugada destino
+            // (posiciones, estadísticas y lado del campo de ese momento) y se vuelve a abrir.
+            campoReopenAfterSeek = !!(window.Campo && typeof Campo.isShown === 'function' && Campo.isShown());
+            if (until < 0) { resetSimulation(); reopenCampoAfterRewind(); return; }
             window.seekSimulationTo(null, null, until);
+        }
+        let campoReopenAfterSeek = false;
+        function reopenCampoAfterRewind() {
+            if (!campoReopenAfterSeek || !window.Campo) return;
+            campoReopenAfterSeek = false;
+            if (typeof Campo.resetView === 'function') Campo.resetView();
+            if (typeof Campo.openView === 'function') Campo.openView();
         }
 
         function updateRewindButton() {
@@ -8917,6 +8927,7 @@
             isPaused = true;
             const pauseButton = document.getElementById('pauseButton');
             if (pauseButton) pauseButton.textContent = 'Reanudar';
+            if (campoReopenAfterSeek) { reopenCampoAfterRewind(); return; }
             if (window.Campo && typeof Campo.refresh === 'function') Campo.refresh();
         }
 
