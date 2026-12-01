@@ -1,9 +1,34 @@
 # Narrador Dinámico · Partidos disponibles
 # Se SUSTITUYE entero en cada tanda (no se acumula). Una sección por competición:
 #   COMPETICION: nombre / FECHA: texto / partido;local;visitante;archivo / una línea por partido
-ACTUALIZADO: 2026-12-01 18:21 · ejemplo de prueba
+ACTUALIZADO: 2026-12-01 20:51 · 1 dic 2026 20:30
 
-COMPETICION: PRUEBA (ejemplo, no oficial)
-FECHA: 1 dic 2026
+COMPETICION: UEFA Champions League
+FECHA: Mar 1 Dic
 partido;local;visitante;archivo
-ble-rma;Bayer Leverkusen;Real Madrid;ble-rma.txt
+che-man;Chelsea;Manchester United;che-man.txt
+rma-liv;Real Madrid;Liverpool;rma-liv.txt
+juv-ble;Juventus;Bayer Leverkusen;juv-ble.txt
+bay-tot;Bayern de Múnich;Tottenham Hotspur;bay-tot.txt
+int-psg;Inter de Milán;PSG;int-psg.txt
+atm-fcb;Atlético de Madrid;Barcelona;atm-fcb.txt
+
+COMPETICION: UEFA Europa League
+FECHA: Mar 1 Dic
+partido;local;visitante;archivo
+ars-mil;Arsenal;Milan;ars-mil.txt
+new-nap;Newcastle United;Nápoles;new-nap.txt
+sev-asv;Sevilla;Aston Villa;sev-asv.txt
+ajx-bdo;Ajax;Borussia Dortmund;ajx-bdo.txt
+ata-rbl;Atalanta;RB Leipzig;ata-rbl.txt
+vil-mci;Villarreal;Manchester City;vil-mci.txt
+
+COMPETICION: Copa Libertadores
+FECHA: Mar 1 Dic
+partido;local;visitante;archivo
+pal-ame;Palmeiras;Club América;pal-ame.txt
+uca-fla;Universidad Católica;Flamengo;uca-fla.txt
+riv-pen;River Plate;Peñarol;riv-pen.txt
+rac-boc;Racing Club;Boca Juniors;rac-boc.txt
+gxy-cor;Los Angeles Galaxy;Corinthians;gxy-cor.txt
+nac-mia;Nacional;Inter Miami;nac-mia.txt
