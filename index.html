@@ -2907,6 +2907,37 @@
             gap: 22px;
             min-height: 68px;
         }
+        /* S44: campo único horizontal en Alineaciones */
+        .hpitch-container { width: 100%; }
+        .hpitch-banners { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+        .hpitch-banners .team-banner { flex: 1; }
+        .hpitch { position: relative; width: 100%; aspect-ratio: 105 / 68; border-radius: 14px; overflow: hidden;
+            background: repeating-linear-gradient(90deg, #1f7a3a 0 9.52%, #23863f 9.52% 19.04%);
+            border: 1px solid rgba(255,255,255,0.18); box-shadow: inset 0 0 40px rgba(0,0,0,0.35), 0 6px 20px rgba(0,0,0,0.35); }
+        .hpitch .hp-lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+        .hpitch .hp-v { display: none; }
+        .hp-side-label { position: absolute; top: 6px; font-size: 10px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; color: rgba(255,255,255,0.45); pointer-events: none; }
+        .hp-side-label.hp-home { left: 10px; } .hp-side-label.hp-away { right: 10px; }
+        .hp-slot { position: absolute; left: var(--x); top: var(--y); transform: translate(-50%, -38%); z-index: 2; }
+        .hpitch .player-card { width: 76px; }
+        .hpitch .player-info-vis { max-width: 84px; }
+        .hpitch-benches { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        @media (max-width: 1000px) {
+            .hpitch .player-circle-vis { width: 36px; height: 36px; }
+            .hpitch .player-card { width: 62px; }
+            .hpitch .player-info-vis { font-size: 8px; padding: 2px 5px; max-width: 70px; }
+        }
+        @media (max-width: 700px) {
+            .hpitch { aspect-ratio: 68 / 140; background: repeating-linear-gradient(0deg, #1f7a3a 0 9.52%, #23863f 9.52% 19.04%); }
+            .hpitch .hp-h { display: none; } .hpitch .hp-v { display: block; }
+            .hp-slot { left: var(--y); top: var(--x); transform: translate(-50%, -50%); }
+            .hp-side-label.hp-away { top: auto; bottom: 6px; }
+            .hpitch-benches { grid-template-columns: 1fr; }
+            .hpitch .player-circle-vis { width: 28px; height: 28px; border-width: 2px; }
+            .hpitch .player-card { width: 50px; }
+            .hpitch .player-info-vis { font-size: 7px; padding: 1px 4px; max-width: 54px; margin-top: 2px; }
+            .hpitch .player-flag-vis { display: none !important; }
+        }
         .bench {
             margin-top: 14px;
             background: rgba(0,0,0,0.35);
@@ -8917,8 +8948,26 @@
                 return html;
             }
             
-            const homeRows = generatePitchRows(homeGroups, 'home');
-            const awayRows = generatePitchRows(awayGroups, 'away');
+            // S44: un solo campo horizontal; cada equipo en su mitad, colocado por líneas de la formación.
+            // En pantallas estrechas el mismo campo se gira en vertical (local arriba) vía CSS (--x/--y).
+            function hpitchPlayers(groups, side) {
+                const lines = order.map(pos => groups[pos]).filter(l => l.length);
+                const gkLine = lines.length && groups.GK.length ? 1 : 0;
+                const outer = lines.length - gkLine;
+                let out = '';
+                lines.forEach((pl, li) => {
+                    let x;
+                    if (gkLine && li === 0) x = 6;
+                    else { const k = li - gkLine; x = outer <= 1 ? 30 : 15 + k * (30 / (outer - 1)); }
+                    if (side === 'away') x = 100 - x;
+                    pl.forEach((p, j) => {
+                        let y = (j + 1) / (pl.length + 1) * 100;
+                        if (side === 'away') y = 100 - y;
+                        out += `<div class="hp-slot" style="--x:${x.toFixed(2)}%;--y:${y.toFixed(2)}%">${playerCardHTML(p, side)}</div>`;
+                    });
+                });
+                return out;
+            }
             const homeBenchHtml = generateBenchHTML(homeSubs, 'home');
             const awayBenchHtml = generateBenchHTML(awaySubs, 'away');
             
@@ -8929,52 +8978,28 @@
             const awayManagerImgHtml = awayManagerImage ? `<img src="${awayManagerImage}" class="manager-img" style="width:36px;height:36px;object-fit:cover;border-radius:4px;">` : '';
             
             const html = `
-                <div class="pitch-visual-container">
-                    <div class="pitch-wrapper">
-                        <div class="team-banner">
+                <div class="hpitch-container">
+                    <div class="hpitch-banners">
+                        <div class="team-banner hp-home">
                             ${homeDisplayTactic ? `<div class="formation-vis">${homeDisplayTactic}</div>` : ''}
                             ${homeManager ? `<div class="manager-vis">${homeManagerImgHtml} ${homeManager}</div>` : ''}
                         </div>
-                        <div class="pitch-side">
-                            <div class="center-circle"></div>
-                            <div class="penalty-area home"></div>
-                            <div class="penalty-area away"></div>
-                            <div class="goal-area home"></div>
-                            <div class="goal-area away"></div>
-                            <div class="penalty-spot home"></div>
-                            <div class="penalty-spot away"></div>
-                            <div class="penalty-arc-top"></div>
-                            <div class="penalty-arc-bottom"></div>
-                            <div class="corner top-left"></div>
-                            <div class="corner top-right"></div>
-                            <div class="corner bottom-left"></div>
-                            <div class="corner bottom-right"></div>
-                            <div class="pitch-grid">${homeRows}</div>
-                        </div>
-                        ${homeBenchHtml}
-                    </div>
-                    <div class="pitch-wrapper">
-                        <div class="team-banner">
+                        <div class="team-banner hp-away">
                             ${awayDisplayTactic ? `<div class="formation-vis">${awayDisplayTactic}</div>` : ''}
                             ${awayManager ? `<div class="manager-vis">${awayManagerImgHtml} ${awayManager}</div>` : ''}
                         </div>
-                        <div class="pitch-side">
-                            <div class="center-circle"></div>
-                            <div class="penalty-area home"></div>
-                            <div class="penalty-area away"></div>
-                            <div class="goal-area home"></div>
-                            <div class="goal-area away"></div>
-                            <div class="penalty-spot home"></div>
-                            <div class="penalty-spot away"></div>
-                            <div class="penalty-arc-top"></div>
-                            <div class="penalty-arc-bottom"></div>
-                            <div class="corner top-left"></div>
-                            <div class="corner top-right"></div>
-                            <div class="corner bottom-left"></div>
-                            <div class="corner bottom-right"></div>
-                            <div class="pitch-grid">${awayRows}</div>
-                        </div>
-                        ${awayBenchHtml}
+                    </div>
+                    <div class="hpitch">
+                        <svg class="hp-lines hp-h" viewBox="0 0 105 68" preserveAspectRatio="none" aria-hidden="true"><g fill="none" stroke="rgba(255,255,255,.55)" stroke-width=".35"><rect x=".5" y=".5" width="104" height="67"/><line x1="52.5" y1=".5" x2="52.5" y2="67.5"/><circle cx="52.5" cy="34" r="9.15"/><rect x=".5" y="13.85" width="16.5" height="40.3"/><rect x="88" y="13.85" width="16.5" height="40.3"/><rect x=".5" y="24.85" width="5.5" height="18.3"/><rect x="99" y="24.85" width="5.5" height="18.3"/><path d="M17 26.7A9.15 9.15 0 0 1 17 41.3M88 26.7A9.15 9.15 0 0 0 88 41.3"/></g><g fill="rgba(255,255,255,.6)"><circle cx="52.5" cy="34" r=".5"/><circle cx="11.5" cy="34" r=".4"/><circle cx="93.5" cy="34" r=".4"/></g></svg>
+                        <svg class="hp-lines hp-v" viewBox="0 0 68 105" preserveAspectRatio="none" aria-hidden="true"><g fill="none" stroke="rgba(255,255,255,.55)" stroke-width=".35"><rect x=".5" y=".5" width="67" height="104"/><line x1=".5" y1="52.5" x2="67.5" y2="52.5"/><circle cx="34" cy="52.5" r="9.15"/><rect x="13.85" y=".5" width="40.3" height="16.5"/><rect x="13.85" y="88" width="40.3" height="16.5"/><rect x="24.85" y=".5" width="18.3" height="5.5"/><rect x="24.85" y="99" width="18.3" height="5.5"/><path d="M26.7 17A9.15 9.15 0 0 0 41.3 17M26.7 88A9.15 9.15 0 0 1 41.3 88"/></g><g fill="rgba(255,255,255,.6)"><circle cx="34" cy="52.5" r=".5"/></g></svg>
+                        <div class="hp-side-label hp-home">${homeTeam || ''}</div>
+                        <div class="hp-side-label hp-away">${awayTeam || ''}</div>
+                        ${hpitchPlayers(homeGroups, 'home')}
+                        ${hpitchPlayers(awayGroups, 'away')}
+                    </div>
+                    <div class="hpitch-benches">
+                        <div>${homeBenchHtml}</div>
+                        <div>${awayBenchHtml}</div>
                     </div>
                 </div>
             `;
