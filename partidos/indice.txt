@@ -1,0 +1,9 @@
+# Narrador Dinámico · Partidos disponibles
+# Se SUSTITUYE entero en cada tanda (no se acumula). Una sección por competición:
+#   COMPETICION: nombre / FECHA: texto / partido;local;visitante;archivo / una línea por partido
+ACTUALIZADO: 2026-12-01 18:21 · ejemplo de prueba
+
+COMPETICION: PRUEBA (ejemplo, no oficial)
+FECHA: 1 dic 2026
+partido;local;visitante;archivo
+ble-rma;Bayer Leverkusen;Real Madrid;ble-rma.txt
