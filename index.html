@@ -3799,8 +3799,84 @@
 
         // Si el informe viene sin pasar por el foro (texto en bruto de esms_real), lo deja igual que
         // la versión copiada del foro (donde los smileys se convierten en su texto alternativo)
+        // S44: formato del botón «Copiar» de un mensaje del foro. Al copiar, el foro quita los emoticonos: desaparecen
+        // «Minuto de juego», el equipo de cada jugada, «Árbitro», «¡Gol!», «Tarjeta amarilla/roja» y «media parte».
+        // Se reconstruye solo lo que se puede deducir sin inventar: el equipo por el primer jugador o equipo nombrado en
+        // la jugada (alineaciones del propio informe), «¡Gol!» si la jugada trae el marcador «Equipo N-M Equipo ...», y las
+        // tarjetas por las frases fijas de esms_real que las llevan («Ve la», «¡ por reclamar!», «Segunda amarilla.»...).
+        function convertForumCopyFormat(t) {
+            const L = t.split('\n');
+            const minRx = /^\s*(\d{1,3}(?:\+\d{1,2})?)(\s*):\s?(.*)$/;
+            if (L.some(l => /Minuto de juego\s+\d|^\s*Min\.\s+\d/.test(l))) return t;
+            if (L.filter(l => minRx.test(l)).length < 5) return t;
+            while (L.length && /^\s*(Copiar)?\s*$/.test(L[L.length - 1])) L.pop();
+            const first = L.findIndex(l => l.trim());
+            if (first >= 0 && /^\s*.+\s-\s.+:\s*$/.test(L[first]) && L.slice(first + 1, first + 4).some(l => / vs\. /.test(l))) L.splice(first, 1);
+            // Alineaciones (columna central «|»)
+            const home = [], away = [];
+            let homeName = '', awayName = '', luEnd = -1, luStart = -1;
+            L.forEach((l, i) => {
+                if (luEnd >= 0 && i > luEnd + 1) return;          // solo el primer bloque seguido (no las estadísticas)
+                if (l.indexOf('|') < 0 || minRx.test(l)) return;
+                if (luStart < 0) { luStart = i; const m = l.split('|'); homeName = m[0].trim(); awayName = (m[1] || '').trim(); }
+                const m = l.match(/^\s*(.+?)\s+(GK|DF|DM|MF|AM|FW|SUB)\s*\|\s*(GK|DF|DM|MF|AM|FW|SUB)\s+(.+?)\s*$/);
+                if (m) { home.push(m[1]); away.push(m[4]); }
+                luEnd = i;
+            });
+            if (!homeName || !awayName) return t;
+            // Árbitro: la primera línea suelta tras las alineaciones
+            for (let i = luEnd + 1; i < L.length; i++) {
+                if (!L[i].trim()) continue;
+                if (!minRx.test(L[i]) && !/[:|*]/.test(L[i])) L[i] = 'Árbitro ' + L[i].trim();
+                break;
+            }
+            const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const who = [];
+            [[homeName, homeName], [awayName, awayName]].concat(home.map(n => [n, homeName]), away.map(n => [n, awayName]))
+                .forEach(([n, team]) => { if (n && n.length > 1) who.push({ rx: new RegExp('(^|[^\\wÀ-ÿ])' + esc(n) + '(?![\\wÀ-ÿ])'), team }); });
+            function firstTeam(s) {
+                let best = null, at = 1e9;
+                who.forEach(w => { const m = w.rx.exec(s); if (m && m.index < at) { at = m.index; best = w.team; } });
+                return best;
+            }
+            const scoreRx = new RegExp('^\\s*' + esc(homeName) + '\\s+\\d+-\\d+\\s+' + esc(awayName) + '\\s*\\.\\.\\.\\s*$');
+            const cards = [
+                [/^Ve la\s*$/, 'Ve la Tarjeta amarilla'], [/le muestra la cartulina\s*$/, m => m.trimEnd() + ' Tarjeta amarilla'],
+                [/^Se lleva una\s*$/, 'Se lleva una Tarjeta amarilla'], [/^Se la estaba buscando\s*$/, 'Tarjeta amarilla Se la estaba buscando'],
+                [/^S[ÍI],\s*$/i, 'Sí, Tarjeta amarilla'], [/¡\s+(por reclamar|por celebrar|al banquillo por protestar)!/, '¡Tarjeta amarilla $1!'],
+                [/ ve\s+(por quitarse|desde la banda)/, ' ve Tarjeta amarilla $1'], [/anota\s+al técnico/, 'anota Tarjeta amarilla al técnico'],
+                [/no admite protestas:\s+a /, 'no admite protestas: Tarjeta amarilla a '], [/se come una\s+por discutir/, 'se come una Tarjeta amarilla por discutir'],
+                [/se cansa:\s+a /, 'se cansa: Tarjeta amarilla a '], [/^a (.+ por retrasar el juego)/, 'Tarjeta amarilla a $1'], [/:\s+para /, ': Tarjeta amarilla para '],
+                [/segunda amarilla\.\s*$/i, m => m.trimEnd() + ' Tarjeta roja'], [/^¡Doble amarilla!\s*$/, '¡Doble amarilla! Tarjeta roja'],
+                [/y se marcha\.\s*$/, m => m.trimEnd() + ' Tarjeta roja'], [/^DIRECTA\s*$/, 'Tarjeta roja DIRECTA'], [/no lo duda:\s*$/, m => m.trimEnd() + ' Tarjeta roja']
+            ];
+            let halfDone = false;
+            for (let i = 0; i < L.length; i++) {
+                if (/^\*{5,}\s*\*{5,}\s*$/.test(L[i]) && !halfDone) { L[i] = '*************  media parte  ****************'; halfDone = true; continue; }
+                const m = L[i].match(minRx);
+                if (!m) continue;
+                let j = i + 1;
+                while (j < L.length && /^\s+\.\.\.\s/.test(L[j])) j++;
+                const cont = L.slice(i + 1, j);
+                const isGoal = cont.some(l => scoreRx.test(l.replace(/^\s+\.\.\.\s+/, '')));
+                for (let k = i + 1; k < j; k++) {
+                    const pre = L[k].match(/^(\s+\.\.\.\s+)/)[1];
+                    let body = L[k].slice(pre.length);
+                    if (isGoal) body = body.replace(/^¡!/, '¡Gol!');
+                    for (const [rx, rep] of cards) { if (rx.test(body)) { body = typeof rep === 'function' ? body.replace(rx, rep) : body.replace(rx, rep); break; } }
+                    L[k] = pre + body;
+                }
+                const text = m[3].trim();
+                let team = /cuarto árbitro|colegiado ordena|prolongación|tiempo de descuento|se añadir/i.test(text) ? 'REF' : firstTeam(text);
+                if (!team) for (const l of cont) { team = firstTeam(l); if (team) break; }
+                L[i] = 'Minuto de juego ' + m[1] + (m[2] || ' ') + ':' + (team ? team + ' ' : '') + text + ' ';
+            }
+            return L.join('\n');
+        }
+
         function normalizeReportText(text) {
             let t = String(text).replace(/\r/g, '').replace(/^\uFEFF/, '');
+            t = convertForumCopyFormat(t);
             if (/^\s*Min\.\s+\d/m.test(t)) {
                 t = t.replace(/^(\s*)Min\.\s+/gm, '$1Minuto de juego ')
                      .replace(/^(\s*)Árbitro:\s*/gm, '$1Árbitro ')
@@ -5022,7 +5098,7 @@
                 createAndAppendEventElement(event);
                 
                 if (event.type === 'redCard') {
-                    if (redCardAudio) {
+                    if (redCardAudio && !isSeekingNow()) {
                         if (backgroundAudio) backgroundAudio.pause();
                         redCardAudio.play().catch(() => {});
                         redCardAudio.onended = () => {
@@ -6269,7 +6345,7 @@
             let t = String(text);
             t = t.replace(/(^|[.!?…]\s+|•\s*)(Tarjeta (?:amarilla|roja)(?: DIRECTA)?|Segunda amarilla|Expulsado|Penalti|Penalty)(?=\s+[A-ZÁÉÍÓÚÑ¿]|\s*$)/g,
                 (m, pre, ex) => pre + '¡' + ex + '!');
-            t = t.replace(/^(\s*)(S[IÍ]), (tarjeta|Tarjeta) (amarilla|roja)\s*$/, (m, sp, si, tj, c) => sp + '¡' + si + ', tarjeta ' + c + '!');
+            t = t.replace(/^(\s*)(S[IÍií]), (tarjeta|Tarjeta) (amarilla|roja)\s*$/, (m, sp, si, tj, c) => sp + '¡Sí, tarjeta ' + c + '!');   // S44: «¡Sí,» (antes «¡SÍ,»)
             return t;
         }
         function cardCase(text) {
@@ -6942,7 +7018,7 @@
             if (document.getElementById('lineups-tab').classList.contains('active')) {
                 renderLineups();
             }
-            if (subAudio) {
+            if (subAudio && !isSeekingNow()) {
                 if (backgroundAudio) backgroundAudio.pause();
                 subAudio.play().catch(() => {});
                 subAudio.onended = () => {
@@ -7302,7 +7378,7 @@
             scoreGlowTimeout = setTimeout(() => {
                 scoreEl.classList.remove('score-glow');
             }, 2500);
-            if (goalAudio) {
+            if (goalAudio && !isSeekingNow()) {   // S44: sin sonidos durante el avance silencioso
                 const [home, away] = newScore.split('-').map(Number);
                 const isAwayGoal = away > prevAwayGoals;
                 if (backgroundAudio) backgroundAudio.pause();
@@ -7627,7 +7703,7 @@
 
         function updateRewindButton() {
             const btn = document.getElementById('rewindButton');
-            btn.disabled = rewindStack.length < 5 || matchFinished;   // S36: también al finalizar
+            btn.disabled = rewindStack.length < 5 || matchFinished || isSeekingNow();   // S36: también al finalizar; S44: y mientras reconstruye
         }
 
         async function parseAndDisplay(input) {
@@ -7991,7 +8067,9 @@
         function startSimulation() {
             setPossessionLive(true);
             document.body.classList.add('match-started');
-            const campoSeeking = campoSeekUntil != null;
+            // S44: cualquier avance silencioso (deslizador, Retroceder 5 jugadas) cuenta como búsqueda: sin pitido,
+            // sin «¡ARRANCA EL PARTIDO!» ni la espera de 2,2 s (antes, al retroceder, parecía que el partido se reiniciaba).
+            const campoSeeking = isSeekingNow();
             simulationStarted = true;
             campoPlaysStarted = 0;
             periodBreaks = 0;
@@ -8349,7 +8427,10 @@
             if (isPaused) togglePause();
         };
 
+        // S44: hay un avance silencioso en curso (reconstrucción tras Retroceder o salto del deslizador)
+        function isSeekingNow() { return campoSeekUntil != null || campoSeekPlayIndex != null || campoSeekUntilLine != null; }
         function togglePause() {
+            if (isSeekingNow()) return;   // S44: pausar a mitad de la reconstrucción la dejaba parada al principio del partido
             isPaused = !isPaused;
             if (!isPaused) {
                 hidePeriodResume();
@@ -8927,6 +9008,7 @@
             isPaused = true;
             const pauseButton = document.getElementById('pauseButton');
             if (pauseButton) pauseButton.textContent = 'Reanudar';
+            updateRewindButton();
             if (campoReopenAfterSeek) { reopenCampoAfterRewind(); return; }
             if (window.Campo && typeof Campo.refresh === 'function') Campo.refresh();
         }

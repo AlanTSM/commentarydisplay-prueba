@@ -5902,6 +5902,8 @@
         var shotFrom = null, shotT = 0, gkDive = null;
         function hold(q, t) { var l = K[q][K[q].length - 1]; if (t > l[0] + 1e-3) K[q].push([t, l[1], l[2]]); }
         function go(q, t, x, y, v) { kfTo(K[q], t, x, y, v); }
+        // S44: a su velocidad (llega cuando le toca y se para), no estirado hasta t: sin «cámara lenta».
+        function goV(q, tMax, x, y, v) { var l = K[q][K[q].length - 1], need = Math.hypot((x - l[1]) * M_X, (y - l[2]) * M_Y) / v; kfTo(K[q], Math.min(tMax, l[0] + Math.max(0.3, need)), x, y, v); }
         function at(q) { var l = K[q][K[q].length - 1]; return [l[1], l[2]]; }
         function nearest(list, x, y, skip) {
             var best = -1, bd = 1e9;
@@ -6078,13 +6080,13 @@
             var tArr = Math.max(tg + 1.0, fl[0] + fd / 7.5);
             if (tArr + 0.5 < tE) {
                 go(fetch, tArr, 100.4, netY, 8); tPick = tArr + 0.45; hold(fetch, tPick);
-                go(fetch, tE, 52, 50, 6.8);
+                goV(fetch, tE, 52, 50, 6);   // media 6 m/s: con la curva suave el pico queda en ~9 m/s
             } else fetch = -1;
         }
         A.forEach(function (q) {
             if (q === who || q === fetch) return;
             hold(q, tg + 0.5);
-            if (fetch >= 0) { var pz = at(q); go(q, tg + 2.2, (pz[0] + cel[0]) / 2, (pz[1] + cel[1]) / 2, 5); go(q, tE, 56 + rnd() * 12, 22 + rnd() * 56, 5.5); }
+            if (fetch >= 0) { var pz = at(q); goV(q, tE, (pz[0] + cel[0]) / 2, (pz[1] + cel[1]) / 2, 6); hold(q, Math.min(tE, at(q) && K[q][K[q].length - 1][0] + 0.6)); goV(q, tE, 56 + rnd() * 12, 22 + rnd() * 56, 6); }
             else go(q, tE, cel[0] - 2 - rnd() * 3, cel[1] - ys * (2 + rnd() * 5), tl.figs[q].pos === 'DF' ? 4.5 : 6.5);
         });
         if (!own && who !== fetch) { hold(who, tg + 0.35); go(who, tE, cel[0], cel[1], 7.2); }
@@ -6631,8 +6633,8 @@
     function onPlayClick() {
         var d = data();
         if (!d) return;
-        if (!d.started || (!d.paused && d.finished) || (d.finished && !d.started)) {
-            if (d.finished && typeof window.resetSimulation === 'function') window.resetSimulation();
+        if (d.started && d.finished) return;   // S44: el partido ya no se reinicia desde la vista
+        if (!d.started) {
             if (typeof window.startSimulation === 'function') window.startSimulation();
             return;
         }
@@ -7178,9 +7180,10 @@
 
         if (ui.play) {
             if (!d.started) ui.play.textContent = 'Comenzar';
-            else if (d.finished) ui.play.textContent = 'Reiniciar';
+            else if (d.finished) ui.play.textContent = 'Finalizado';
             else if (d.paused) ui.play.textContent = 'Reanudar';
             else ui.play.textContent = 'Pausar';
+            ui.play.hidden = !!(d.started && d.finished);   // S44: sin botón «Reiniciar» al acabar (ya no hace falta)
         }
     }
 
