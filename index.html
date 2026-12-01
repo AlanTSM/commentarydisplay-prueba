@@ -861,8 +861,19 @@
         /* S31: tarjetas rojas en las esquinas superiores del marcador (una por roja, cuando la narración la muestra) */
         /* S31: con el partido empezado, en el hueco de «Colores suplentes» van los goleadores (al encenderse el glow) */
         body.match-started .alternate-colors-container { display: none !important; }
+        /* S45: Partidos disponibles (BD en partidos/indice.txt del mismo repo) */
+        #partidosDisponibles { margin: 0 0 18px; padding: 14px 16px; border-radius: 12px; background: rgba(30,30,48,0.85); border: 1px solid rgba(139,92,246,0.35); }
+        #partidosDisponibles h3 { margin: 0 0 10px; font-size: 15px; letter-spacing: 1px; text-transform: uppercase; color: #c4b5fd; text-align: center; }
+        #partidosDisponibles .pd-comp { margin: 8px 0 4px; font-size: 12px; font-weight: 700; color: #b8b8d1; }
+        #partidosDisponibles .pd-comp small { font-weight: 400; opacity: .75; margin-left: 6px; }
+        #partidosDisponibles .pd-list { display: flex; flex-wrap: wrap; gap: 8px; }
+        #partidosDisponibles button { padding: 8px 12px; font-size: 12px; border-radius: 8px; border: 1px solid rgba(139,92,246,0.5); background: linear-gradient(135deg, #4c1d95, #6d28d9); color: #fff; cursor: pointer; }
+        #partidosDisponibles button:hover { filter: brightness(1.15); }
+        #partidosDisponibles button:disabled { opacity: .6; cursor: wait; }
         .scorers-list { font-size: 11px; line-height: 1.35; opacity: 0.75; margin-top: 4px; font-style: italic; }
         .scorers-list div { animation: sbRedIn 0.5s ease-out; }
+        .scorers-list .scorer-miss { color: #f8a5a5; }
+        .scorers-list .scorer-miss .miss-ic { vertical-align: -1px; margin-right: 1px; }
         .scorer-replay { display: inline-flex; vertical-align: -2px; margin-left: 4px; cursor: pointer; color: inherit; opacity: 0.8; font-style: normal; }
         .scorer-replay:hover, .scorer-replay:focus { opacity: 1; transform: scale(1.15); }
         .sb-reds { position: absolute; top: 6px; display: flex; gap: 3px; pointer-events: none; }
@@ -1869,6 +1880,7 @@
         .event-red-card .event-type {
             color: #ff3333;
         }
+        .event-missed-pen .event-type { color: #f87171; }
         .event-injury .event-type {
             color: #ff6666;
         }
@@ -3117,6 +3129,7 @@
         </div>
 
         <div id="inputSection">
+            <div id="partidosDisponibles" hidden></div>
             <div id="instruction">
                 <span>Pega aquí tu partido</span>
                 <span id="pasteIcon" onclick="pasteFromClipboard()" title="Pegar del portapapeles" style="cursor: pointer; font-size: 18px;">📋</span>
@@ -3137,7 +3150,7 @@
                     <div class="step-icon">
                         <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z" fill="white"/></svg>
                     </div>
-                    <div class="step-text">Copia tu partido de principio a fin, sin mirar el resultado</div>
+                    <div class="step-text">Haz click en el botón "Copiar", y pega el contenido en el recuadro de texto de esta página</div>
                 </div>
                 <div class="step-item">
                     <div class="step-number">Paso 3</div>
@@ -4812,8 +4825,8 @@
         function extractMatchHighlights(inputText) {
             const lines = inputText.split('\n');
             let highlights = {
-                home: { goals: [], redCards: [], yellowCards: [], injuries: [], bestPlayer: null, isMatchPlayer: false },
-                away: { goals: [], redCards: [], yellowCards: [], injuries: [], bestPlayer: null, isMatchPlayer: false }
+                home: { goals: [], redCards: [], yellowCards: [], injuries: [], missedPens: [], bestPlayer: null, isMatchPlayer: false },
+                away: { goals: [], redCards: [], yellowCards: [], injuries: [], missedPens: [], bestPlayer: null, isMatchPlayer: false }
             };
             
             let foundFirstTeam = false;
@@ -4834,8 +4847,9 @@
                     else if (line.includes('Informacion del partido')) teamPart = line.replace('Informacion del partido', '');
                     foundFirstTeam = true;
                     
-                    for (let j = i + 1; j < i + 8 && j < lines.length; j++) {
+                    for (let j = i + 1; j < i + 11 && j < lines.length; j++) {
                         const eventLine = lines[j].trim();
+                        if (/Informaci.n del partido/.test(eventLine)) break;
                         
                         if (eventLine.startsWith('Mejor jugador')) {
                             const bestPlayerFull = eventLine.split(':')[1].trim();
@@ -4863,6 +4877,10 @@
                             if (injuries !== 'N/A') {
                                 highlights.home.injuries = parseEventString(injuries, 'injury');
                             }
+                        } else if (/^Penaltis fallados\s*:/.test(eventLine)) {
+                            // S45 (esms_real t515): penaltis fallados en juego; la tanda no se anota.
+                            const missed = eventLine.replace(/^Penaltis fallados\s*:/, '').trim();
+                            if (missed && missed !== 'N/A') highlights.home.missedPens = parseEventString(missed, 'missedPen');
                         }
                     }
                     continue;
@@ -4880,8 +4898,9 @@
                     else if (line.includes('Informacion del partido')) teamPart = line.replace('Informacion del partido', '');
                     foundSecondTeam = true;
                     
-                    for (let j = i + 1; j < i + 8 && j < lines.length; j++) {
+                    for (let j = i + 1; j < i + 11 && j < lines.length; j++) {
                         const eventLine = lines[j].trim();
+                        if (/Informaci.n del partido/.test(eventLine)) break;
                         
                         if (eventLine.startsWith('Mejor jugador')) {
                             const bestPlayerFull = eventLine.split(':')[1].trim();
@@ -4909,6 +4928,10 @@
                             if (injuries !== 'N/A') {
                                 highlights.away.injuries = parseEventString(injuries, 'injury');
                             }
+                        } else if (/^Penaltis fallados\s*:/.test(eventLine)) {
+                            // S45 (esms_real t515): penaltis fallados en juego; la tanda no se anota.
+                            const missed = eventLine.replace(/^Penaltis fallados\s*:/, '').trim();
+                            if (missed && missed !== 'N/A') highlights.away.missedPens = parseEventString(missed, 'missedPen');
                         }
                     }
                     break;
@@ -4980,6 +5003,9 @@
             return events;
         }
 
+        // S45: icono de penalti fallado (balón con aspa roja), SVG propio.
+        const MISSED_PEN_SVG = '<svg class="miss-ic" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5" fill="none" stroke="#e5e7eb" stroke-width="1.8"/><path d="M10.5 6.6l2.7 2-1 3.1h-3.4l-1-3.1z" fill="#e5e7eb" opacity=".55"/><circle cx="18" cy="18" r="5.2" fill="#b91c1c" stroke="#1e1e30" stroke-width="1.2"/><path d="M15.9 15.9l4.2 4.2M20.1 15.9l-4.2 4.2" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/></svg>';
+        const MISSED_PEN_ICON_URL = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(MISSED_PEN_SVG.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '));
         function getEventIcon(type) {
             const icons = {
                 'goal': 'https://i.imgur.com/mx330V5.png',
@@ -4989,7 +5015,8 @@
                 'injury': 'https://i.imgur.com/tNufO9l.png',
                 'bestPlayer': 'https://i.imgur.com/gFjIXiB.png',
                 'matchPlayer': 'https://i.imgur.com/BGVmV62.png',
-                'substitution': 'https://i.imgur.com/vfIzTVV.png'
+                'substitution': 'https://i.imgur.com/vfIzTVV.png',
+                'missedPen': MISSED_PEN_ICON_URL
             };
             return icons[type] || '';
         }
@@ -5127,6 +5154,7 @@
                 displayedEvents.add(eventId);
                 
                 createAndAppendEventElement(event);
+                if (event.type === 'missedPen') addMissedPen(event);
                 
                 if (event.type === 'redCard') {
                     if (redCardAudio && !isSeekingNow()) {
@@ -5192,6 +5220,11 @@
                     eventTypeText = 'JUGADOR DEL PARTIDO'; 
                     eventClass = 'event-match-player';
                     break;
+                case 'missedPen':
+                    eventTypeText = 'PENALTI FALLADO';
+                    eventClass = 'event-missed-pen';
+                    viewMoreLink = `<span class="goal-links"><a class="view-2d-link" title="Ver el penalti fallado en la Vista 2D" aria-label="Ver el penalti fallado en la Vista 2D" onclick="watchMiss2D('${event.label || event.minute}', '${popupArg(event.player)}')"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="2.5" y="6" width="19" height="13" rx="2.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 2.5l4 3.5 4-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.2 9.6v5.8l4.8-2.9z" fill="currentColor"/></svg></a><a class="view-more-link" onclick="showGoalPopup('${event.label || event.minute}', '${popupArg(event.player)}')">Ver más</a></span>`;
+                    break;
                 case 'substitution':
                     eventTypeText = 'SUSTITUCIÓN';
                     eventClass = 'event-sub';
@@ -5200,7 +5233,7 @@
             
             const team = event.team === 'home' ? homeTeamName : awayTeamName;
             let minuteDisplay = event.minute === 999 ? 'FT' : (event.label || event.minute) + "'";
-            if (reportFormat === 'real' && event.label && ['goal', 'ownGoal', 'yellowCard', 'redCard', 'injury'].includes(event.type)) {
+            if (reportFormat === 'real' && event.label && ['goal', 'ownGoal', 'yellowCard', 'redCard', 'injury', 'missedPen'].includes(event.type)) {
                 // esms_real ya trae el minuto con tiempo añadido ("45+3"); se muestra como en esms_plus (sin ')
                 minuteDisplay = event.label;
             } else if (event.type === 'goal' || event.type === 'ownGoal') {
@@ -6301,6 +6334,17 @@
         // S31: líneas que van siempre en color neutro: marcador («Real Madrid 1-0 Inter ...»), clima, añadido y separadores.
         const NEUTRAL_LINE_RE = /(?:^|\s)\d{1,2}\s*-\s*\d{1,2}\s+\S|^(?:resultado\b)|\*{3,}|llovizna|lluvia|cesped esta humedo|terreno algo pesado|el balon resbala|cuarto arbitro|prolongacion|minutos? de (?:anadido|descuento)|tiempo anadido|megafonia|^fin de la (?:primera|segunda) parte|^tanda de penaltis|^no hay prolongacion|^media parte|^prorroga|^final(?: del partido)?$/;
         function isNeutralLine(text) { return NEUTRAL_LINE_RE.test(stripAccents(String(text || '')).toLowerCase().trim()); }
+        // S45: si el comentario menciona a uno o a ambos entrenadores, va en color neutro (aunque nombre a un jugador).
+        const MANAGER_LINE_RE = /\b(?:entrenador(?:es)?|mister|cuerpo tecnico|seleccionador)\b|\b(?:el|al|del|los|ambos|sus?|dos) tecnicos?\b/;
+        function mentionsManager(text) {
+            const t = stripAccents(String(text || '')).toLowerCase();
+            if (MANAGER_LINE_RE.test(t)) return true;
+            const names = [];
+            ['homeManagerNameInput', 'awayManagerNameInput'].forEach(id => { const el = document.getElementById(id); if (el && el.value.trim()) names.push(el.value.trim()); });
+            if (window.homeManager) names.push(window.homeManager);
+            if (window.awayManager) names.push(window.awayManager);
+            return names.some(n => { const k = stripAccents(String(n)).toLowerCase().trim(); return k.length >= 3 && t.indexOf(k) !== -1; });
+        }
         // «Real Madrid gana la tanda de penaltis»: color del ganador
         function shootoutWinnerTeam(text) {
             const m = String(text || '').match(/^(.+?)\s+(?:gana la tanda|se impone desde los (?:11|once) metros)/i);
@@ -7421,6 +7465,58 @@
             }
         }
         
+        // S45: «Partidos disponibles». BD de texto en partidos/indice.txt (mismo origen):
+        //   COMPETICION: <nombre>   /  FECHA: <texto>   /  partido;local;visitante;archivo  /  slug;Local;Visitante;slug.txt
+        // Si el índice falta, está vacío o el fetch falla, la sección no aparece (portada igual que antes).
+        function parsePartidosIndex(txt) {
+            const groups = []; let g = null;
+            String(txt || '').split(/\r?\n/).forEach(raw => {
+                const line = raw.trim();
+                if (!line || line.startsWith('#')) return;
+                let m;
+                if ((m = line.match(/^COMPETICI[OÓ]N\s*:\s*(.+)$/i))) { g = { comp: m[1].trim(), fecha: '', items: [] }; groups.push(g); return; }
+                if ((m = line.match(/^FECHA\s*:\s*(.+)$/i))) { if (g) g.fecha = m[1].trim(); return; }
+                if (/^[A-ZÁÉÍÓÚ ]+\s*:/.test(line)) return;             // otras cabeceras (TANDA:, ACTUALIZADO:)
+                if (/^partido\s*;/i.test(line)) return;                  // cabecera de columnas
+                const c = line.split(';').map(x => x.trim());
+                if (c.length < 4 || !c[0] || !/^[\w.-]+\.txt$/i.test(c[3])) return;
+                if (!g) { g = { comp: '', fecha: '', items: [] }; groups.push(g); }
+                g.items.push({ slug: c[0], home: c[1], away: c[2], file: c[3] });
+            });
+            return groups.filter(x => x.items.length);
+        }
+        async function loadPartidoDisponible(it, btn) {
+            try {
+                if (btn) btn.disabled = true;
+                const r = await fetch('partidos/' + encodeURIComponent(it.file) + '?v=' + Date.now(), { cache: 'no-store' });
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                textarea.value = await r.text();
+                validateAndParse();
+            } catch (e) {
+                alert('No se pudo cargar el partido. Puedes pegarlo a mano.');
+            } finally { if (btn) btn.disabled = false; }
+        }
+        async function initPartidosDisponibles() {
+            const box = document.getElementById('partidosDisponibles');
+            if (!box || !window.fetch) return;
+            let groups = [];
+            try {
+                const r = await fetch('partidos/indice.txt?v=' + Date.now(), { cache: 'no-store' });
+                if (!r.ok) return;
+                groups = parsePartidosIndex(await r.text());
+            } catch (e) { return; }
+            if (!groups.length) return;
+            const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+            box.innerHTML = '<h3>Partidos disponibles</h3>' + groups.map((g, gi) =>
+                (g.comp ? `<div class="pd-comp">${esc(g.comp)}${g.fecha ? `<small>${esc(g.fecha)}</small>` : ''}</div>` : '') +
+                `<div class="pd-list">${g.items.map((it, k) => `<button type="button" data-g="${gi}" data-k="${k}">${esc(it.home)} - ${esc(it.away)}</button>`).join('')}</div>`).join('');
+            box.querySelectorAll('button').forEach(b => b.addEventListener('click', () => loadPartidoDisponible(groups[+b.dataset.g].items[+b.dataset.k], b)));
+            box.hidden = false;
+            // ?partido=slug (p. ej. desde el iframe del foro)
+            const want = new URLSearchParams(location.search).get('partido');
+            if (want) { for (const g of groups) { const it = g.items.find(x => x.slug.toLowerCase() === want.toLowerCase()); if (it) { loadPartidoDisponible(it, null); break; } } }
+        }
+        window.addEventListener('DOMContentLoaded', function() { initPartidosDisponibles(); });
         window.addEventListener('DOMContentLoaded', function() {
             toggleAlternateColorsFieldButtons();
             loadSavedTheme();
@@ -8002,13 +8098,13 @@
             allEventsData = [];
             displayedEvents.clear();
 
-            ['goals', 'redCards', 'yellowCards', 'injuries'].forEach(eventType => {
+            ['goals', 'redCards', 'yellowCards', 'injuries', 'missedPens'].forEach(eventType => {
                 matchHighlights.home[eventType].forEach(event => {
                     allEventsData.push({ ...event, team: 'home' });
                 });
             });
             
-            ['goals', 'redCards', 'yellowCards', 'injuries'].forEach(eventType => {
+            ['goals', 'redCards', 'yellowCards', 'injuries', 'missedPens'].forEach(eventType => {
                 matchHighlights.away[eventType].forEach(event => {
                     allEventsData.push({ ...event, team: 'away' });
                 });
@@ -8073,8 +8169,17 @@
                     const lb = g.ev && (g.ev.label || g.ev.minute);
                     const ic = lb != null && lb !== 999 ? `<a class="scorer-replay" role="button" tabindex="0" title="Ver la repetición del gol" aria-label="Ver la repetición del gol" onclick="watchGoal2D('${lb}', '${popupArg(g.ev.player || '')}')"><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><rect x="2.5" y="6" width="19" height="13" rx="2.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 2.5l4 3.5 4-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.2 9.6v5.8l4.8-2.9z" fill="currentColor"/></svg></a>` : '';
                     return `<div>${g.text}${ic}</div>`;
+                }).join('') + shownMisses[k].map(ev => {
+                    // S45: penalti fallado (sin tanda): icono, nombre en rojo suave y tele para la repetición.
+                    const lb = ev.label || ev.minute;
+                    return `<div class="scorer-miss" title="Penalti fallado"><svg class="miss-ic" viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10.5 6.6l2.7 2-1 3.1h-3.4l-1-3.1z" fill="currentColor" opacity=".55"/><circle cx="18" cy="18" r="5.2" fill="#b91c1c" stroke="#1e1e30" stroke-width="1.2"/><path d="M15.9 15.9l4.2 4.2M20.1 15.9l-4.2 4.2" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/></svg> ${formatPlayerName(ev.player || '')} ${lb}'<a class="scorer-replay" role="button" tabindex="0" title="Ver la repetición del penalti fallado" aria-label="Ver la repetición del penalti fallado" onclick="watchMiss2D('${lb}', '${popupArg(ev.player || '')}')"><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><rect x="2.5" y="6" width="19" height="13" rx="2.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 2.5l4 3.5 4-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.2 9.6v5.8l4.8-2.9z" fill="currentColor"/></svg></a></div>`;
                 }).join('');
             });
+        }
+        const shownMisses = { home: [], away: [] };
+        function addMissedPen(ev) {
+            const k = ev.team === 'away' ? 'away' : 'home';
+            if (!shownMisses[k].includes(ev)) { shownMisses[k].push(ev); renderScorers(); }
         }
         function addScorer(side) {
             const cur = minuteValue(currentPlayMinute || 0);
@@ -8089,7 +8194,7 @@
             renderScorers();
         }
         function removeScorer(side) { shownScorers[side].pop(); renderScorers(); }   // gol anulado
-        function clearScorers() { shownScorers.home = []; shownScorers.away = []; renderScorers(); }
+        function clearScorers() { shownScorers.home = []; shownScorers.away = []; shownMisses.home = []; shownMisses.away = []; renderScorers(); }
         function clearScoreboardReds() { ['home', 'away'].forEach(k => { const b = document.getElementById('sb-reds-' + k); if (b) b.innerHTML = ''; }); }
         function setPossessionLive(on) {
             const c = document.getElementById('possession-bar-container');
@@ -8294,7 +8399,7 @@
                                 setNarrationText(narrationDiv, afterColon);
                                 narrationDiv.className = '';
                                 applyNarrationStyles();
-                                paintNarration(narrationDiv, (refereeLine || isNeutralLine(afterColon)) ? null : narrationActionTeam(afterColon, currentTeamColor));
+                                paintNarration(narrationDiv, (refereeLine || isNeutralLine(afterColon) || mentionsManager(afterColon)) ? null : narrationActionTeam(afterColon, currentTeamColor));
                                 setNarrationVisible(true);
                                 prevShownPlayMinute = currentPlayMinute;
                             }
@@ -8385,7 +8490,7 @@
                             setNarrationText(narrationDiv, cleanLine);
                             narrationDiv.className = '';
                             // S31: color por acción también en penaltis y tanda (el portero con su color); neutras las de marcador/clima
-                            lineTeam = isNeutralLine(cleanLine) ? null : (shootoutWinnerTeam(cleanLine) || narrationActionTeam(cleanLine, currentTeamColor));
+                            lineTeam = (isNeutralLine(cleanLine) || mentionsManager(cleanLine)) ? null : (shootoutWinnerTeam(cleanLine) || narrationActionTeam(cleanLine, currentTeamColor));
                         }
 
                         applyNarrationStyles();
@@ -9146,6 +9251,11 @@
         window.watchGoal2D = function(label, player) {
             if (window.Campo && typeof Campo.openView === 'function') Campo.openView();
             if (window.Campo && typeof Campo.watchGoal === 'function') Campo.watchGoal(label, player);
+        };
+        // S45: tele del penalti fallado (Eventos y bajo el escudo).
+        window.watchMiss2D = function(label, player) {
+            if (window.Campo && typeof Campo.openView === 'function') Campo.openView();
+            if (window.Campo && typeof Campo.watchMiss === 'function') Campo.watchMiss(label, player);
         };
         window.openCampoView = function() {
             if (window.Campo && typeof Campo.openView === 'function') Campo.openView();

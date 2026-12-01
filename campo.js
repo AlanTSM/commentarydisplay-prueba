@@ -5832,7 +5832,7 @@
     function restartReplay() {
         if (!pb.replay) return;
         var r = pb.replay;
-        if (r.label != null && watchGoal(r.label, r.player)) return;
+        if (r.label != null && (r.miss ? watchMiss : watchGoal)(r.label, r.player)) return;
         pb.s = r.start; pb.lastS = r.start; pb.snap = true; r.done = false;
     }
     // Construye y aplica la plantilla. Devuelve el paso inicial de la repetición o -1 si no se aplica.
@@ -7359,6 +7359,203 @@
         updateChrome(d, currentPlay(d));
     }
 
+    /* ---- S45: repetición de un penalti fallado (en juego; la tanda no) ----
+       Plantilla propia en el marco "atacando hacia x=100", parametrizada por el texto de la jugada (esms_real):
+       parada (bloca / rechace / la saca junto al poste / con los pies), al poste, al larguero, por encima,
+       fuera (cruzado, por un palmo), finta ilegal. Sin texto suficiente: parada genérica. Velocidades reales
+       (carrera ~4-5 m/s, disparo ~25 m/s, tope 9 m/s al volcar). Se restaura igual que las de gol. */
+    function missOutcome(text) {
+        var t = String(text || '').toLowerCase();
+        var k = t.search(/¡penalti!/); if (k > 0) t = t.slice(k);
+        var live = /rechace|queda vivo|a la deriva|rebote jugable|vuelve al terreno|cae dentro/.test(t);
+        if (/finta ilegal|amaga el disparo/.test(t)) return { kind: 'finta', live: false, t: t };
+        if (/adivina|lo ha parado|parad[oó]n|rechaza el penalti|la saca|la detiene|detiene|ataja|bloca|atrapa|con los pies|para el penalti/.test(t)) return { kind: 'parada', live: live, t: t };
+        if (/larguero|travesa|madera/.test(t)) return { kind: 'larguero', live: live, t: t };
+        if (/poste|al palo\b/.test(t.replace(/junto al (palo|poste)/g, ' '))) return { kind: 'poste', live: live, t: t };
+        if (/nubes|por encima|grada|escuadra/.test(t)) return { kind: 'alto', live: false, t: t };
+        if (/fuera|cruza|desviad|palmo|junto al palo/.test(t)) return { kind: 'fuera', live: false, t: t };
+        return { kind: 'parada', live: false, t: t, generic: true };
+    }
+    var MISS_LABEL = { parada: 'Penalti parado', poste: 'Al poste', larguero: 'Al larguero', alto: 'Por encima', fuera: 'Fuera', finta: 'Finta ilegal' };
+    function applyMissTemplate(hit, seg, takerName) {
+        restoreGoalTemplate();
+        if (!tl || !seg) return -1;
+        var N = tl.N, i, k0 = seg.s0;
+        for (i = 0; i < tl.events.length; i++) { var ev = tl.events[i]; if (ev.type === 'penalty' && ev.s >= seg.s0 && ev.s <= seg.s1) { k0 = ev.s; break; } }
+        var oc = missOutcome(hit.text);
+        var tk = 2.6, tg = tk + 0.45, tE = tg + (oc.live ? 3.6 : 3.0);
+        var s0 = k0, endS = Math.min(tl.S - 1, s0 + Math.round(tE / SAMPLE_DT));
+        tl.segs.forEach(function (sg) { if (sg.jumpFlip && sg.s0 > s0) endS = Math.min(endS, sg.s0 - 1); });
+        if (endS <= s0 + Math.round((tg + 0.8) / SAMPLE_DT)) return -1;
+        tE = (endS - s0) * SAMPLE_DT;
+        tplEnd = endS;
+        // Lanzador (por nombre) y su equipo; portería atacada según el portero rival en ese instante.
+        var who = -1;
+        for (i = 0; i < N; i++) { var f0 = tl.figs[i]; if (f0.type === 'player' && tl.V[s0 * N + i] && nameMatch(f0, takerName)) { who = i; break; } }
+        var d0 = data() || {};
+        var atk = who >= 0 ? tl.figs[who].side : (hit.team === d0.awayTeam ? 'away' : 'home');
+        var A = [], D = [], gkA = -1, gkD = -1, ref = -1;
+        for (i = 0; i < N; i++) {
+            var f = tl.figs[i];
+            if (f.type === 'ref') ref = i;
+            if (f.type !== 'player' || !tl.V[s0 * N + i]) continue;
+            if (f.side === atk) { if (f.pos === 'GK' && gkA < 0) gkA = i; else A.push(i); }
+            else { if (f.pos === 'GK' && gkD < 0) gkD = i; else D.push(i); }
+        }
+        if (!A.length || !D.length) return -1;
+        if (who < 0 || A.indexOf(who) === -1) { var fw = A.filter(function (q) { return tl.figs[q].pos === 'FW'; }); who = (fw.length ? fw : A)[0]; }
+        var dir = gkD >= 0 ? (tl.X[s0 * N + gkD] >= 50 ? 1 : -1) : (tl.BX[s0] >= 50 ? 1 : -1);
+        var seed = (hit.i + 1) * 7919 + 104729;
+        function rnd() { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; }
+        var K = {};
+        function setPos(q, x, y) { K[q] = [[0, x, y]]; }
+        function hold(q, t) { var l = K[q][K[q].length - 1]; if (t > l[0] + 1e-3) K[q].push([t, l[1], l[2]]); }
+        function go(q, t, x, y, v) { kfTo(K[q], t, x, y, v); }
+        function at(q) { var l = K[q][K[q].length - 1]; return [l[1], l[2]]; }
+        function nearest(list, x, y, skip) { var best = -1, bd = 1e9; list.forEach(function (q) { if (skip && skip.indexOf(q) !== -1) return; var p = at(q), dd = Math.hypot((p[0] - x) * M_X, (p[1] - y) * M_Y); if (dd < bd) { bd = dd; best = q; } }); return best; }
+        var ys = rnd() < 0.5 ? 1 : -1;
+        // Colocación de un penalti: lanzador en la media luna, resto fuera del área emparejados, portero en la línea.
+        setPos(who, 83.5, 50 - ys * 3); hold(who, tk - 1.7); go(who, tk, 88.6, 50 - ys * 0.6, 4.5);
+        var slots = [];
+        [[82.6, 0], [80.6, 0.5]].forEach(function (row) { for (var k3 = 0; k3 < 6; k3++) { var off = 12 + k3 * 3.6 + row[1] * 1.8; slots.push([row[0], 50 - off], [row[0], 50 + off]); } });
+        slots.splice(4, 0, [78.2, 44], [78.2, 56]);
+        var backs = A.filter(function (q) { return q !== who && tl.figs[q].pos === 'DF'; }).slice(0, 2);
+        backs.forEach(function (q, k) { setPos(q, 58 + rnd() * 3, 38 + 24 * k); });
+        var fa = A.filter(function (q) { return q !== who && backs.indexOf(q) === -1; }), fd = D.slice(), order = [];
+        while (fa.length || fd.length) { if (fd.length) order.push(fd.shift()); if (fa.length) order.push(fa.shift()); }
+        order.forEach(function (q, k) { var sl = slots[k] || [75 - (k % 3) * 2, 30 + (k % 5) * 10]; setPos(q, sl[0] + (rnd() - 0.5) * 0.8, sl[1] + (rnd() - 0.5) * 1.2); });
+        if (gkA >= 0) setPos(gkA, 30, 50);
+        if (gkD >= 0) { setPos(gkD, 99.6, 50); hold(gkD, tk - 0.08); }
+        if (ref >= 0) setPos(ref, 80, 30);
+        var B = [[0, 89.5, 50, 0], [tk, 89.5, 50, 0]], shotEnd = tg, t2 = oc.t;
+        var POST = 5.3;   // poste a 3,66 m del centro (en % de 68 m)
+        var gy = 50 + ys * (2.2 + rnd() * 1.4), gz = /con los pies/.test(t2) ? 0.12 : 0.3 + rnd() * 0.9, gkDive = null;
+        if (oc.kind === 'finta') {
+            // Se detiene al final de la carrera y amaga; el árbitro anula y va a amonestarle. El balón no sale.
+            K[who].pop(); go(who, tk - 0.2, 88.1, 50 - ys * 0.8, 4.5); hold(who, tk + 0.9); go(who, tE, 86.5, 50 - ys * 4, 1.5);
+            if (gkD >= 0) { go(gkD, tk + 0.25, 99.5, 50 + ys * 2.5, 4); hold(gkD, tk + 1); go(gkD, tE, 99.2, 50, 1.5); }
+            if (ref >= 0) { hold(ref, tk); go(ref, tE - 0.4, 86.8, 50 - ys * 6.5, 5); }
+            B = [[0, 89.5, 50, 0], [tE, 89.5, 50, 0]]; shotEnd = -1;
+        } else {
+            if (oc.kind === 'parada') {
+                gkDive = [99.3, gy];
+                B.push([tg, 99.0, gy, gz, 's']);
+                if (/bloca|atrapa/.test(t2) && !oc.live) B.push([tg + 0.05, 0, 0, 0, 'p', gkD >= 0 ? gkD : who, 0.3], [tE + 1, 0, 0, 0, 'p', gkD >= 0 ? gkD : who, 0.3]);
+                else if (/la saca|junto al poste/.test(t2) && !oc.live) B.push([tg + 0.3, 100.9, 50 + ys * (POST + 2.2), Math.min(gz + 0.4, 1.6), 's'], [tg + 0.9, 102.6, 50 + ys * (POST + 5), 0, 'g']);
+                else B.push([tg + 0.75, 91.5 - rnd() * 2, 50 + ys * (7 + rnd() * 6), 0, 'a', 0.5]);
+            } else if (oc.kind === 'poste') {
+                gy = 50 + ys * POST; gkDive = [99.4, 50 - ys * 2.6];
+                B.push([tg, 99.9, gy, gz, 's']);
+                if (oc.live) B.push([tg + 0.7, 92, 50 - ys * 4, 0, 'a', 0.8]);
+                else B.push([tg + 0.5, 101.6, 50 + ys * (POST + 4), 0, 'g']);
+            } else if (oc.kind === 'larguero') {
+                gy = 50 + ys * (1 + rnd() * 2); gz = 2.44; gkDive = [99.4, 50 - ys * 3];
+                B.push([tg, 99.9, gy, gz, 's']);
+                if (oc.live) B.push([tg + 0.8, 93, gy, 0, 'a', 1.4]);
+                else B.push([tg + 0.7, 104, gy + ys, 0, 'a', 1.6]);
+            } else if (oc.kind === 'alto') {
+                var nubes = /nubes|grada/.test(t2);
+                gy = 50 + ys * (nubes ? 2 : POST + 0.9); gkDive = [99.4, 50 + ys * 3];
+                B.push([tg + 0.15, 104.5, gy, nubes ? 6 : 2.9, 's'], [tg + 0.6, 106, gy, 0, 'g']);
+            } else {
+                gy = 50 + ys * (POST + 1.3 + rnd() * 1.6); gz = 0.2 + rnd() * 0.5; gkDive = [99.4, 50 + (rnd() < 0.5 ? -ys : ys) * 3.5];
+                B.push([tg + 0.12, 103.8, gy, gz, 's'], [tg + 0.7, 105.5, gy + ys * 0.8, 0, 'g']);
+            }
+            // Portero: se lanza al golpeo y se levanta.
+            if (gkD >= 0 && gkDive) { go(gkD, tg + 0.05, gkDive[0], gkDive[1], 9); hold(gkD, tg + 1.0); go(gkD, tE, 98.6, 50, 2); }
+            // El lanzador acompaña y se lamenta; los de fuera entran al área al golpeo.
+            hold(who, tk + 0.1); go(who, tk + 0.8, 91.5, 50 - ys * 0.3, 4);
+            order.forEach(function (q) { var p = at(q); hold(q, tk); go(q, tk + 1.3, p[0] + 3.4, 50 + (p[1] - 50) * 0.8, 6.5); });
+            // Rechace vivo: lo disputan el lanzador (o el más cercano) y un defensor, que despeja.
+            var reb = B[B.length - 1];
+            if (oc.live || (oc.kind === 'parada' && reb[4] === 'a')) {
+                var rx = reb[1], ry = reb[2], tR = reb[0];
+                var ch = nearest(A, rx, ry, []), cl = nearest(D, rx, ry, []);
+                if (cl >= 0) { go(cl, tR + 0.25, rx + 0.8, ry, 8); hold(cl, tR + 0.45); }
+                if (ch >= 0 && ch !== cl) go(ch, tR + 0.35, rx - 1.2, ry + (ry > 50 ? -1 : 1), 8);
+                if (cl >= 0) B.push([tR + 0.3, 0, 0, 0, 'p', cl], [tR + 0.45, 0, 0, 0, 'p', cl], [tR + 1.6, 66 + rnd() * 6, ry > 50 ? 92 : 8, 0, 'a', 3.5]);
+            }
+            if (ref >= 0) { hold(ref, tk); go(ref, tE, 82, 50 - ys * 22, 3); }
+        }
+        // Volcado (como en las plantillas de gol), con copia para restaurar.
+        function ballAt(t) {
+            var j = 0;
+            while (j < B.length - 1 && B[j + 1][0] < t) j++;
+            var a = B[j], b = B[Math.min(B.length - 1, j + 1)];
+            function pos(e, tt) {
+                if (e[4] === 'p') { var q = e[5], pp = kfAt(K[q], tt), pq = kfAt(K[q], tt + 0.15), dx = (pq[0] - pp[0]) * 7, dy = (pq[1] - pp[1]) * 7;
+                    var l = Math.hypot(dx, dy), hz = e[6] || 0; return l > 0.05 ? [pp[0] + dx / l * 0.9, pp[1] + dy / l * 0.9 * M_X / M_Y * 0.5, hz] : [pp[0] - 0.7, pp[1], hz]; }
+                return [e[1], e[2], e[3]];
+            }
+            if (t <= a[0] || a === b) return pos(a, Math.max(t, a[0]));
+            var pa = pos(a, a[0]), pbb = pos(b, t), u = (t - a[0]) / Math.max(1e-6, b[0] - a[0]);
+            if (b[4] === 'p') { if (a[4] === 'p' && a[5] === b[5]) return pos(b, t); pbb = pos(b, b[0]); }
+            var m = b[4], uu = m === 'g' ? u * (1.2 - 0.2 * u) : u;
+            var x = pa[0] + (pbb[0] - pa[0]) * uu, y = pa[1] + (pbb[1] - pa[1]) * uu, z = pa[2] + (pbb[2] - pa[2]) * u;
+            if (m === 'a') z += 4 * (b[5] || 2) * u * (1 - u);
+            return [x, y, Math.max(0, z)];
+        }
+        var a0 = s0, n = endS - s0 + 1;
+        tplSave = { tl: tl, a: a0, X: tl.X.slice(a0 * N, (a0 + n) * N), Y: tl.Y.slice(a0 * N, (a0 + n) * N), V: tl.V.slice(a0 * N, (a0 + n) * N), F: tl.F.slice(a0 * N, (a0 + n) * N),
+            BX: tl.BX.slice(a0, a0 + n), BY: tl.BY.slice(a0, a0 + n), BH: tl.BH.slice(a0, a0 + n), BS: tl.BS.slice(a0, a0 + n), BO: tl.BO.slice(a0, a0 + n) };
+        function mx(x) { return dir > 0 ? x : 100 - x; }
+        function my(y) { return dir > 0 ? y : 100 - y; }
+        var prevP = [];
+        for (var s = a0; s < a0 + n; s++) {
+            var t = (s - a0) * SAMPLE_DT;
+            for (i = 0; i < N; i++) {
+                var k2 = s * N + i;
+                if (tl.figs[i].type === 'player') tl.V[k2] = tl.V[s0 * N + i];
+                if (!K[i] || !tl.V[k2]) continue;
+                var p2 = kfAt(K[i], t), pv = prevP[i];
+                if (pv) { var dm = Math.hypot((p2[0] - pv[0]) * M_X, (p2[1] - pv[1]) * M_Y), lim = 9 * SAMPLE_DT; if (dm > lim) p2 = [pv[0] + (p2[0] - pv[0]) * lim / dm, pv[1] + (p2[1] - pv[1]) * lim / dm]; }
+                prevP[i] = p2;
+                tl.X[k2] = mx(p2[0]); tl.Y[k2] = my(p2[1]); tl.F[k2] = 0;
+            }
+            var bp = ballAt(t);
+            tl.BX[s] = mx(bp[0]); tl.BY[s] = my(bp[1]); tl.BH[s] = bp[2];
+            tl.BS[s] = shotEnd > 0 && t >= tk && t <= shotEnd + 0.1 ? 4 : 1; tl.BO[s] = -1;
+        }
+        return { s: a0, kind: oc.kind, generic: !!oc.generic };
+    }
+    function watchMiss(label, player) {
+        var d = data();
+        if (!d) return false;
+        var plays = buildPlays(d);
+        var lbl = String(label == null ? '' : label).replace(/[^0-9+]/g, '');
+        var pl = String(player || '').toLowerCase().split(' ').pop();
+        var pens = plays.filter(function (p) { return /¡penalti!/i.test(p.text) && p.kind !== 'goal' && p.kind !== 'own-goal'; });
+        var hit = pens.filter(function (p) { return String(p.minute) === lbl && (!pl || String(p.text).toLowerCase().indexOf(pl) !== -1); })[0]
+            || pens.filter(function (p) { return String(p.minute) === lbl; })[0]
+            || pens.filter(function (p) { return parseInt(p.minute, 10) === parseInt(lbl, 10); })[0];
+        if (!hit) return false;
+        ensureUI();
+        refresh();
+        if (tl && tl.segByPlay && tl.segByPlay[hit.i]) {
+            var seg = tl.segByPlay[hit.i];
+            if (d.started && !d.paused && !d.finished && typeof window.togglePause === 'function') window.togglePause();
+            var r = null;
+            try { r = applyMissTemplate(hit, seg, player); } catch (e) { restoreGoalTemplate(); r = null; }
+            if (r === -1) r = null;
+            var startS = r ? r.s : seg.s0;
+            pb.seg = seg; pb.s = startS; pb.lastS = startS; pb.off.fill(0); pb.boff = [0, 0]; pb.snap = true; pb.hidden = {};
+            pb.replay = { start: startS, end: r ? tplEnd : segLimit(seg), done: false, label: label, player: player, miss: true };
+            replaySlider(true);
+            lastPlayIndex = seg.i;
+            showBanner('Repetición');
+            if (ui.min) ui.min.textContent = 'Repetición · ' + hit.minute + "'";
+            var parts = String(hit.text || '').split(/\s*\.\.\.\s*|\n+/).map(function (x) { return x.replace(/^\s*(Minuto de juego|Min\.)\s*[0-9+]+\s*:\s*(\([^)]*\)\s*)?/, '').trim(); }).filter(function (x) { return x && !/^¡penalti!$/i.test(x); });
+            if (ui.caption) ui.caption.innerHTML = '<span class="campo-kind">Repetición · ' + (r && MISS_LABEL[r.kind] && !r.generic ? MISS_LABEL[r.kind] : 'Penalti fallado') + '</span> ' + escapeHtml(parts.slice(-2).join(' · '));
+            return true;
+        }
+        var prev = hit.i > 0 ? plays[hit.i - 1] : null;
+        if (!prev) return false;
+        watchPending = { i: hit.i, prev: prev.i, t: performance.now() };
+        keepViewOnReset = true;
+        lastPlayIndex = prev.i;
+        if (typeof window.seekSimulationTo === 'function') window.seekSimulationTo(prev.minute, prev.i);
+        return true;
+    }
     // Icono de tele de «Eventos»: reproduce ese gol en la Vista 2D desde el principio de su jugada.
     var watchPending = null;
     function watchGoal(label, player) {
@@ -7486,6 +7683,7 @@
         refresh: refresh,
         refreshColors: refreshColors,
         watchGoal: watchGoal,
+        watchMiss: watchMiss,
         showResume: showResume,
         hideResume: hideResume,
         isShown: isShown,
