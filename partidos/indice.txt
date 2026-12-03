@@ -1,7 +1,7 @@
 # Narrador Dinámico · Partidos disponibles
 # Se SUSTITUYE entero en cada tanda (no se acumula). Una sección por competición:
 #   COMPETICION: nombre / FECHA: texto / partido;local;visitante;archivo / una línea por partido
-ACTUALIZADO: 2026-12-03 20:52 · 3 dic 2026 · 20:30
+ACTUALIZADO: 2026-12-03 21:03 · 3 dic 2026 · 20:30
 
 COMPETICION: Copa TSM · Octavos de final
 FECHA: Jue 3 Dic
