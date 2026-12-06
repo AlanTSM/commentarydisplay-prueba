@@ -1,16 +1,34 @@
 # Narrador Dinámico · Partidos disponibles
 # Se SUSTITUYE entero en cada tanda (no se acumula). Una sección por competición:
 #   COMPETICION: nombre / FECHA: texto / partido;local;visitante;archivo / una línea por partido
-ACTUALIZADO: 2026-12-03 21:03 · 3 dic 2026 · 20:30
+ACTUALIZADO: 2026-12-06 20:45 · 6 dic 2026 · 20:30
 
-COMPETICION: Copa TSM · Octavos de final
-FECHA: Jue 3 Dic
+COMPETICION: Primera División · Jornada 5
+FECHA: Dom 6 Dic
 partido;local;visitante;archivo
-psg-bay;PSG;Bayern de Múnich;psg-bay.txt
-vil-new;Villarreal;Newcastle United;vil-new.txt
-bdo-mci;Borussia Dortmund;Manchester City;bdo-mci.txt
-rma-ble;Real Madrid;Bayer Leverkusen;rma-ble.txt
-ajx-nap;Ajax;Nápoles;ajx-nap.txt
-rbl-ars;RB Leipzig;Arsenal;rbl-ars.txt
-fcb-asv;Barcelona;Aston Villa;fcb-asv.txt
-liv-atm;Liverpool;Atlético de Madrid;liv-atm.txt
+tot-mil;Tottenham Hotspur;Milan;tot-mil.txt
+mci-liv;Manchester City;Liverpool;mci-liv.txt
+ars-int;Arsenal;Inter de Milán;ars-int.txt
+psg-ble;PSG;Bayer Leverkusen;psg-ble.txt
+fcb-bay;Barcelona;Bayern de Múnich;fcb-bay.txt
+rma-sev;Real Madrid;Sevilla;rma-sev.txt
+
+COMPETICION: Segunda División · Jornada 5
+FECHA: Dom 6 Dic
+partido;local;visitante;archivo
+ajx-che;Ajax;Chelsea;ajx-che.txt
+rbl-bdo;RB Leipzig;Borussia Dortmund;rbl-bdo.txt
+asv-new;Aston Villa;Newcastle United;asv-new.txt
+atm-ata;Atlético de Madrid;Atalanta;atm-ata.txt
+nap-juv;Nápoles;Juventus;nap-juv.txt
+man-vil;Manchester United;Villarreal;man-vil.txt
+
+COMPETICION: Superliga de las Américas · Apertura · Jornada 5
+FECHA: Dom 6 Dic
+partido;local;visitante;archivo
+fla-ame;Flamengo;Club América;fla-ame.txt
+uca-nac;Universidad Católica;Nacional;uca-nac.txt
+boc-gxy;Boca Juniors;Los Angeles Galaxy;boc-gxy.txt
+rac-mia;Racing Club;Inter Miami;rac-mia.txt
+pen-riv;Peñarol;River Plate;pen-riv.txt
+cor-pal;Corinthians;Palmeiras;cor-pal.txt
