@@ -38,23 +38,23 @@ Min. 10 :(rac) R. Veiga gira y busca el desmarque
 Min. 12 :(rac) Kaio Jorge carga el área con decisión 
           ...  Kaio Jorge chuta cruzado 
           ...  El balón se pierde por encima del larguero 
-Min. 12 :(pen) M. Arezo llega tarde y corta a M. Rojo 
+Min. 12 :(peñ) M. Arezo llega tarde y corta a M. Rojo 
           ...  Ve la (AMARILLA) 
 Min. 13 :(rac) Pase largo buscando a Kaio Jorge... 
           ...  Bandera del linier: fuera de juego de Kaio Jorge 
 Min. 15 :(rac) M. Zaracho arranca en carrera hacia la frontal 
           ...  M. Zaracho dispara tras un control imperfecto 
           ...  Rebota en un defensor y se marcha a córner 
-Min. 19 :(pen) L. Angulo se zafa del marcaje y busca puerta 
+Min. 19 :(peñ) L. Angulo se zafa del marcaje y busca puerta 
           ...  L. Angulo lanza un misil desde fuera del área 
           ...  Se estrella en el palo y se va fuera 
-Min. 19 :(pen) E. Darias choca con G. Rojas y el balón queda suelto 
+Min. 19 :(peñ) E. Darias choca con G. Rojas y el balón queda suelto 
           ...  Segunda jugada: S. Muhlethaler gana el rechace en la frontal 
           ...  Racing Club no consigue robar; llevan ya muchos pases seguidos 
           ...  S. Muhlethaler le pone el balón al pie a M. Olivera 
           ...  Pase filtrado hacia M. Arezo 
           ...  M. Rojo anticipa el control de M. Arezo 
-Min. 21 :(pen) W. Ditta levanta la vista y abre el juego hacia E. Darias, en la otra banda 
+Min. 21 :(peñ) W. Ditta levanta la vista y abre el juego hacia E. Darias, en la otra banda 
           ...  E. Darias controla con elegancia y encara a Kaio Jorge 
           ...  El envío de E. Darias lo despeja B. Zuculini y el balón cae a los pies de M. Arezo 
           ...  M. Arezo acelera tras un control orientado 
@@ -62,14 +62,14 @@ Min. 21 :(pen) W. Ditta levanta la vista y abre el juego hacia E. Darias, en la 
           ...  Desviado. No encontró la dirección 
 Min. 22 :(rac) Kaio Jorge arranca antes de tiempo y se queda adelantado 
           ...  Fuera de juego señalado por la bandera del asistente. Libre indirecto 
-Min. 25 :(pen) Cambio de táctica en Peñarol: N → E 
-Min. 26 :(pen) Entrada de E. Darias sobre M. Rojo 
+Min. 25 :(peñ) Cambio de táctica en Peñarol: N → E 
+Min. 26 :(peñ) Entrada de E. Darias sobre M. Rojo 
           ...  (AMARILLA) Se la estaba buscando 
-Min. 27 :(pen) E. Remedi pide el esférico y arranca la jugada 
+Min. 27 :(peñ) E. Remedi pide el esférico y arranca la jugada 
           ...  E. Remedi levanta un balón bombeado al área; lo pelea L. Angulo 
           ...  L. Angulo remata de cabeza 
           ...  Rebota en un defensor y se marcha a córner 
-Min. 27 :(pen) El balón se marcha a córner 
+Min. 27 :(peñ) El balón se marcha a córner 
           ...  E. Remedi abre el brazo y pide el centro 
           ...  Balón colgado al segundo palo 
           ...  L. Angulo cabecea fuera 
@@ -82,12 +82,12 @@ Min. 28 :(rac) G. Rojas y R. Veiga tiran una pared en la banda
           ...  Sale rozando el poste. Fuera 
 Min. 28 :(rac) Entrada de S. Sosa sobre E. Remedi 
           ...  El colegiado le muestra la cartulina (AMARILLA) 
-Min. 30 :(pen) Falta muy cerca del área: W. Ditta sobre Kaio Jorge 
+Min. 30 :(peñ) Falta muy cerca del área: W. Ditta sobre Kaio Jorge 
           ...  Sin amonestación 
           ...  L. Perez pide el balón ante la barrera 
           ...  La falta se estrella en la barrera y se pierde el peligro 
-Min. 40 :(pen) Cambio de táctica en Peñarol: E → C 
-Min. 40 :(pen) El colegiado señala ventaja tras el roce de M. Olivera sobre M. Rojo 
+Min. 40 :(peñ) Cambio de táctica en Peñarol: E → C 
+Min. 40 :(peñ) El colegiado señala ventaja tras el roce de M. Olivera sobre M. Rojo 
 Min. 45 :(REF) El colegiado ordena 1 minuto de prolongación 
 Min. 45+1:(rac) M. Zaracho corta con dureza a L. Fernandez 
           ...  Sí, (AMARILLA) 
@@ -119,17 +119,17 @@ Min. 54 :(rac) E. Cannavo dicta el ritmo del ataque
 Min. 55 :(rac) Falta de G. Rojas sobre L. Angulo 
           ...  Se lleva una (AMARILLA) 
 Min. 56 :(rac) Luiche gesticula en el área técnica 
-Min. 58 :(pen) L. Angulo progresa hacia el área 
+Min. 58 :(peñ) L. Angulo progresa hacia el área 
           ...  E. Cannavo llega al corte y corta el ataque 
-Min. 60 :(pen) Cambio de táctica en Peñarol: C → A 
-Min. 61 :(pen) M. Arezo gana la espalda de la defensa 
+Min. 60 :(peñ) Cambio de táctica en Peñarol: C → A 
+Min. 61 :(peñ) M. Arezo gana la espalda de la defensa 
           ...  M. Arezo suelta un chut precipitado 
           ...  Rozó el larguero. ¡Qué cerca! 
 Min. 66 :(rac) S. Solari carga el área con decisión 
           ...  N. Herrera se lanza al suelo y recupera 
-Min. 66 :(pen) Falta de S. Muhlethaler sobre S. Solari 
+Min. 66 :(peñ) Falta de S. Muhlethaler sobre S. Solari 
           ...  Ahmad Al-Ali no lo amonesta 
-Min. 67 :(pen) M. Olivera se asocia en corto y libera el esférico 
+Min. 67 :(peñ) M. Olivera se asocia en corto y libera el esférico 
           ...  Centro medido de M. Olivera al segundo palo, donde espera M. Arezo 
           ...  M. Arezo prueba de volea 
           ...  Pasa a centímetros del segundo palo 
@@ -139,10 +139,10 @@ Min. 68 :(rac) M. Rojo roba en campo propio y sale la contra
           ...  M. Zaracho intenta filtrar; corta S. Muhlethaler, pero B. Zuculini se queda con el balón suelto 
           ...  B. Zuculini acelera tras un control orientado 
           ...  W. Ditta corta el avance de B. Zuculini 
-Min. 69 :(pen) L. Fernandez arranca en carrera hacia la frontal 
+Min. 69 :(peñ) L. Fernandez arranca en carrera hacia la frontal 
           ...  L. Fernandez chuta cruzado 
           ...  Se estrella en el palo y se va fuera 
-Min. 69 :(pen) Pared entre S. Muhlethaler y L. Fernandez 
+Min. 69 :(peñ) Pared entre S. Muhlethaler y L. Fernandez 
           ...  L. Fernandez deja pasar el balón y S. Solari se come el amago 
           ...  L. Fernandez abre para L. Angulo, que acelera por la banda; M. Rojo no le alcanza 
           ...  Racing Club corre detrás del balón sin olerlo 
@@ -163,8 +163,8 @@ Min. 69 :(rac) B. Zuculini mueve el balón con criterio
           ...  Peñarol 0-2 Racing Club ... 
 Min. 70 :(rac) R. Veiga arranca antes de tiempo y se queda adelantado 
           ...  Fuera de juego señalado por la bandera del asistente. Libre indirecto 
-Min. 70 :(pen) Movimiento en el banquillo de Peñarol: sale L. Angulo (FW), entra L. Umpierrez (AM) 
-Min. 70 :(pen) M. Olivera derriba a B. Zuculini 
+Min. 70 :(peñ) Movimiento en el banquillo de Peñarol: sale L. Angulo (FW), entra L. Umpierrez (AM) 
+Min. 70 :(peñ) M. Olivera derriba a B. Zuculini 
           ...  (AMARILLA) Se la estaba buscando 
 Min. 72 :(rac) R. Veiga corta con dureza a M. Arezo 
           ...  ¡Doble amarilla! (ROJA) 
@@ -176,13 +176,13 @@ Min. 73 :(rac) M. Rojo toca, se mueve y vuelve a recibir; Peñarol persigue somb
           ...  Centro raso de B. Zuculini que encuentra a M. Zaracho 
           ...  M. Zaracho dispara un verdadero obús 
           ...  S. Britos se estira y despeja a puñetazos 
-Min. 81 :(pen) CÓRNER 
+Min. 81 :(peñ) CÓRNER 
           ...  Córner a cargo de M. Olivera 
           ...  Envío tenso a la frontal del área 
           ...  M. Arezo remata desviado tras el córner 
 Min. 82 :(rac) Entrada de S. Solari sobre M. Arezo 
           ...  Ahmad Al-Ali no lo amonesta 
-Min. 86 :(pen) L. Umpierrez toma el mando en tres cuartos 
+Min. 86 :(peñ) L. Umpierrez toma el mando en tres cuartos 
           ...  L. Umpierrez cuelga un centro al área buscando a E. Darias 
           ...  E. Darias prueba de volea 
           ...  El cuero se marcha por la línea de fondo 
@@ -199,7 +199,7 @@ Min. 90 :(rac) M. Zaracho conduce con pausa antes de filtrar
           ...  El esférico llega a S. Solari en posición de remate 
           ...  W. Ditta se interpone y frena el peligro 
 Min. 90 :(REF) 4 minutos de tiempo añadido, anuncia la megafonía del estadio 
-Min. 90+3:(pen) E. Remedi carga el área con decisión 
+Min. 90+3:(peñ) E. Remedi carga el área con decisión 
           ...  E. Remedi suelta un chut precipitado 
           ...  Fuera. No pudo precisar el remate 
 Min. 90+4:(rac) S. Solari gana la espalda de la defensa 

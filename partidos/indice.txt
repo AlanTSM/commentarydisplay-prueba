@@ -1,7 +1,7 @@
 # Narrador Dinámico · Partidos disponibles
 # Se SUSTITUYE entero en cada tanda (no se acumula). Una sección por competición:
 #   COMPETICION: nombre / FECHA: texto / partido;local;visitante;archivo / una línea por partido
-ACTUALIZADO: 2026-12-08 21:03 · 8 dic 2026 · 20:30
+ACTUALIZADO: 2026-12-08 21:06 · 8 dic 2026 · 20:30
 
 COMPETICION: UEFA Champions League · Jornada 5
 FECHA: Mar 8 Dic
