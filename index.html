@@ -3038,6 +3038,15 @@
             pointer-events: none;
         }
 
+        /* S46: iconos de Alineaciones (amarillas/roja arriba a la izquierda, goles abajo a la derecha; el cambio sigue arriba a la derecha) */
+        .lu-badges { position: absolute; display: flex; align-items: center; z-index: 5; pointer-events: none; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.6)); }
+        .lu-badges .lu-ic { height: 16px; width: auto; display: block; }
+        .lu-cards { top: -6px; left: -7px; }
+        .lu-cards .lu-ic + .lu-ic { margin-left: -4px; }
+        .lu-goals { bottom: -6px; right: -7px; }
+        .lu-goals .lu-ic + .lu-ic { margin-left: -5px; }
+        .lu-x { font-size: 10px; font-weight: 700; color: #fff; margin-left: 1px; text-shadow: 0 0 2px #000; }
+        .hpitch .lu-badges .lu-ic { height: 14px; }
         .player-card.red-carded-gk {
             transform: translateX(-12px);
         }
@@ -3638,6 +3647,7 @@
         let matchHighlights = null;
         let allEventsData = [];
         let displayedEvents = new Set();
+        const lineupYellowShown = new Set();   // S46: amarillas ya visibles en «Alineaciones» (ids de displayedEvents)
         let recentPlays = [];
         let playerStats = null;
         let matchTransitions = {};
@@ -5155,6 +5165,14 @@
                 
                 createAndAppendEventElement(event);
                 if (event.type === 'missedPen') addMissedPen(event);
+                if (event.type === 'yellowCard') {
+                    // S46: la amarilla aparece en «Alineaciones» con el mismo retardo que la roja (al narrarse); al avanzar rápido, enseguida.
+                    setTimeout(() => {
+                        if (!displayedEvents.has(eventId)) return;
+                        lineupYellowShown.add(eventId);
+                        if (document.getElementById('lineups-tab').classList.contains('active')) renderLineups();
+                    }, (isPaused || isSeekingNow()) ? 0 : 5000);
+                }
                 
                 if (event.type === 'redCard') {
                     if (redCardAudio && !isSeekingNow()) {
@@ -5441,7 +5459,7 @@
             currentPlayFormattedLines = [];
             currentPlayMinute = null;
             currentPlayTeam = null;
-            displayedEvents.clear();
+            displayedEvents.clear(); lineupYellowShown.clear();
             recentPlays = [];
             momentumEvents = [];
             if (typeof renderMomentum === 'function') renderMomentum();
@@ -5928,9 +5946,9 @@
             const plotW = W - L - R, plotH = H - T - B, mid = T + plotH / 2;
             let end = 90;
             const cur = simulationStarted ? minuteValue(currentPlayMinute || 0) : 0;
-            if (cur > 90) end = cur <= 105 ? 105 : 120;
-            if (matchFinished && cur > end) end = Math.max(90, Math.ceil(cur));
-            const shown = simulationStarted ? Math.min(end, Math.max(cur, 0)) : 0;
+            if (Math.floor(cur) > 90) end = Math.floor(cur) <= 105 ? 105 : 120;   // S46: el añadido (90+x) no alarga el eje hasta 105'
+            if (matchFinished && Math.floor(cur) > end) end = Math.max(90, Math.ceil(cur));
+            const shown = simulationStarted ? (matchFinished ? Math.max(end, cur) : Math.min(end, Math.max(cur, 0))) : 0;   // S46: acabado = gráfico completo
             const xOf = t => L + (t / end) * plotW;
             const yOf = v => mid - v * (plotH / 2 - 2);
             const ticks = [];
@@ -6968,6 +6986,46 @@
 
         function getRedCardIconHTML() {
             return `<img src="https://i.imgur.com/scCFC2f.png" style="width:14px; height:14px; vertical-align: middle; margin-left: 4px;" title="Tarjeta roja">`;
+        }
+
+        // S46: «Alineaciones» en tiempo real: amarillas y goles ya narrados, con los mismos iconos que «Eventos».
+        function lineupEventCounts(name) {
+            let y = 0, g = 0, og = 0;
+            allEventsData.forEach(e => {
+                if (e.type === 'yellowCard' && e.player === name && lineupYellowShown.has(`${e.type}-${e.player || ''}-${e.label || e.minute}-${e.team}`)) y++;
+            });
+            ['home', 'away'].forEach(k => shownScorers[k].forEach(s => {
+                if (s.ev && s.ev.player === name) { if (s.ev.type === 'ownGoal') og++; else g++; }
+            }));
+            return { y: Math.min(y, 2), g: g, og: og };
+        }
+        function lineupIconImg(type, title, inline) {
+            return `<img src="${getEventIcon(type)}" class="lu-ic" alt="${title}" title="${title}"${inline ? ' style="width:14px; height:14px; vertical-align: middle; margin-left: 4px;"' : ''}>`;
+        }
+        function lineupGoalIcons(c, inline) {
+            let h = '';
+            [['goal', c.g, 'Gol'], ['ownGoal', c.og, 'Gol en propia puerta']].forEach(([type, n, title]) => {
+                if (!n) return;
+                if (n <= 3) { for (let i = 0; i < n; i++) h += lineupIconImg(type, title, inline); }
+                else h += lineupIconImg(type, title + ' ×' + n, inline) + `<span class="lu-x">×${n}</span>`;
+            });
+            return h;
+        }
+        // Lista (modo texto): amarillas y goles en línea, junto a los demás iconos.
+        function lineupInlineIcons(name) {
+            const c = lineupEventCounts(name);
+            let h = '';
+            for (let i = 0; i < c.y; i++) h += lineupIconImg('yellowCard', 'Tarjeta amarilla', true);
+            return h + lineupGoalIcons(c, true);
+        }
+        // Campo (modo visual): tarjetas arriba a la izquierda, cambio arriba a la derecha (como siempre) y goles abajo a la derecha.
+        function lineupBadgesHTML(name) {
+            const c = lineupEventCounts(name);
+            let cards = '';
+            for (let i = 0; i < c.y; i++) cards += lineupIconImg('yellowCard', 'Tarjeta amarilla', false);
+            if (redCardedPlayers.has(name)) cards += `<img src="https://i.imgur.com/scCFC2f.png" class="lu-ic" alt="Tarjeta roja" title="Tarjeta roja">`;
+            const goals = lineupGoalIcons(c, false);
+            return (cards ? `<span class="lu-badges lu-cards">${cards}</span>` : '') + (goals ? `<span class="lu-badges lu-goals">${goals}</span>` : '');
         }
 
         function extractTacticLetter(formation) {
@@ -8096,7 +8154,7 @@
             matchStats = extractMatchStats();
             matchHighlights = extractMatchHighlights(input);
             allEventsData = [];
-            displayedEvents.clear();
+            displayedEvents.clear(); lineupYellowShown.clear();
 
             ['goals', 'redCards', 'yellowCards', 'injuries', 'missedPens'].forEach(eventType => {
                 matchHighlights.home[eventType].forEach(event => {
@@ -8175,6 +8233,8 @@
                     return `<div class="scorer-miss" title="Penalti fallado"><svg class="miss-ic" viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10.5 6.6l2.7 2-1 3.1h-3.4l-1-3.1z" fill="currentColor" opacity=".55"/><circle cx="18" cy="18" r="5.2" fill="#b91c1c" stroke="#1e1e30" stroke-width="1.2"/><path d="M15.9 15.9l4.2 4.2M20.1 15.9l-4.2 4.2" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/></svg> ${formatPlayerName(ev.player || '')} ${lb}'<a class="scorer-replay" role="button" tabindex="0" title="Ver la repetición del penalti fallado" aria-label="Ver la repetición del penalti fallado" onclick="watchMiss2D('${lb}', '${popupArg(ev.player || '')}')"><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><rect x="2.5" y="6" width="19" height="13" rx="2.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 2.5l4 3.5 4-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10.2 9.6v5.8l4.8-2.9z" fill="currentColor"/></svg></a></div>`;
                 }).join('');
             });
+            // S46: los goles también se ven en «Alineaciones» en cuanto sube el marcador.
+            if (currentHomeStarters.length && document.getElementById('lineups-tab').classList.contains('active')) renderLineups();
         }
         const shownMisses = { home: [], away: [] };
         function addMissedPen(ev) {
@@ -8224,7 +8284,7 @@
             matchFinished = false;
             prevHomeGoals = 0;
             prevAwayGoals = 0;
-            displayedEvents.clear();
+            displayedEvents.clear(); lineupYellowShown.clear();
             recentPlays = [];
             momentumEvents = [];
             if (typeof renderMomentum === 'function') renderMomentum();
@@ -8606,7 +8666,7 @@
             isPaused = false;
             currentTeamColor = '';
             matchFinished = false;
-            displayedEvents.clear();
+            displayedEvents.clear(); lineupYellowShown.clear();
             recentPlays = [];
             momentumEvents = [];
             if (typeof renderMomentum === 'function') renderMomentum();
@@ -8693,6 +8753,8 @@
                 clearTimeout(timeoutId);
             }
             isPaused = true;
+            // S46: «Ir al final» sin haber iniciado: cuenta como partido empezado (goleadores, sin «Colores suplentes», momentum).
+            if (!simulationStarted) { simulationStarted = true; document.body.classList.add('match-started'); }
             const narrationDiv = document.getElementById('narration');
             narrationDiv.textContent = 'Avanzando al final...';
             let currentMinute = 0;
@@ -8729,6 +8791,10 @@
                     currentPlayFormattedLines = [line];
                     currentPlayMinute = currentMinute;
                     currentPlayTeam = fastForwardTeam;
+                    if (detectedTeam) {   // S46: el momentum también cuenta las jugadas que se saltan con «Ir al final»
+                        const ffText = stripLineAlias(line.substring(line.indexOf(':') + 1));
+                        if (!isNonPlayLine(ffText) && !/^-{3,}$/.test(ffText.trim())) recordMomentum(detectedTeam, 1);
+                    }
                     if (fastForwardTeam) checkAndChangePosition(rawLine, fastForwardTeam);
                 } else {
                     if (fastForwardTeam) {
@@ -8818,6 +8884,7 @@
                         const hasSubInIcon = subbedInPlayers.has(p.name);
                         let extraIcons = '';
                         if (isCaptain) extraIcons += getCaptainIcon();
+                        extraIcons += lineupInlineIcons(p.name);   // S46
                         if (isRedCarded) extraIcons += getRedCardIconHTML();
                         if (hasSubInIcon) extraIcons += getSubInIcon(p.name);
                         li.innerHTML = `<span class="pos-circle ${p.position.toLowerCase()}">${p.position}</span>${flagHtml}<span class="player-name">${formatPlayerName(p.name)}</span>${extraIcons}`;
@@ -8850,6 +8917,7 @@
                         let leftIcons = '';
                         let rightIcons = '';
                         if (isCaptain) rightIcons += getCaptainIcon();
+                        rightIcons += lineupInlineIcons(p.name);   // S46
                         if (isRedCarded) rightIcons += getRedCardIconHTML();
                         if (hasSubOutIcon) leftIcons += getSubOutIcon(p.name) + ' ';
                         if (hasSubInIcon) rightIcons += getSubInIcon(p.name);
@@ -8996,7 +9064,7 @@
                 const isCaptain = (teamSide === 'home' && homeCaptain === player.name) || (teamSide === 'away' && awayCaptain === player.name);
                 const posClass = (player.position || 'sub').toLowerCase();
                 const isRedCardedGK = (player.position === 'GK' && redCardedPlayers.has(player.name));
-                const redCardIcon = redCardedPlayers.has(player.name) ? `<img src="https://i.imgur.com/scCFC2f.png" class="red-card-icon" alt="Tarjeta roja">` : '';
+                const redCardIcon = lineupBadgesHTML(player.name);   // S46: roja + amarillas + goles, sin solaparse con el icono del cambio
                 const hasSubInIcon = subbedInPlayers.has(player.name);
                 const hasSubOutIcon = subbedOutPlayers.has(player.name);
                 let subEventIcon = '';
@@ -9029,7 +9097,7 @@
                     const formattedName = formatPlayerName(sub.name);
                     const isCaptain = (teamSide === 'home' && homeCaptain === sub.name) || (teamSide === 'away' && awayCaptain === sub.name);
                     const posClass = (sub.position || 'sub').toLowerCase();
-                    const redCardIcon = redCardedPlayers.has(sub.name) ? `<img src="https://i.imgur.com/scCFC2f.png" class="red-card-icon" alt="Tarjeta roja">` : '';
+                    const redCardIcon = lineupBadgesHTML(sub.name);   // S46
                     const hasSubInIcon = subbedInPlayers.has(sub.name);
                     const hasSubOutIcon = subbedOutPlayers.has(sub.name);
                     let subEventIcon = '';

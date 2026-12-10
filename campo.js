@@ -299,6 +299,7 @@
         placeRefEl();
         placeBall();
         sortActors();
+        benchSig = ''; var dB = data(); if (dB) drawBenches(dB);   // S46: los banquillos se recolocan para la vista nueva (antes quedaban con las coordenadas 3D sobre el césped 2D)
         updateTouchBar();
         applyCompactNames();
     }
@@ -3257,7 +3258,7 @@
         if (d && viewMode === 'stadium') drawCrowd(d);
         if (!benchLayer || !d) return;
         var data = ['home', 'away'].map(function (side) { return { side: side, names: benchNames(side, d) }; });
-        var sig = JSON.stringify(data) + nodeScale.toFixed(2) + (pitchBoxWidth() < 520 ? 'n' : 'w') + (teamColorsOf('home', d).primary) + (teamColorsOf('away', d).primary);
+        var sig = viewMode + JSON.stringify(data) + nodeScale.toFixed(2) + (pitchBoxWidth() < 520 ? 'n' : 'w') + (teamColorsOf('home', d).primary) + (teamColorsOf('away', d).primary);
         if (sig === benchSig) return;
         benchSig = sig;
         benchLayer.innerHTML = '';
@@ -5828,6 +5829,12 @@
         }
         var rb = $('campo-replay-restart');
         if (rb) rb.hidden = !on;
+        if (on) replayPlayBtn();
+    }
+    function replayPlayBtn() {
+        if (!ui.play || !pb.replay) return;
+        ui.play.hidden = false;
+        ui.play.textContent = (pb.replay.paused || pb.replay.done) ? 'Reanudar' : 'Pausar';
     }
     function restartReplay() {
         if (!pb.replay) return;
@@ -6299,13 +6306,13 @@
         // Ponerse al día acelerando con suavidad, nunca saltando (tope global ×4, como el tempo del motor).
         if (behind > 0) rate = Math.min(Math.max(4, rate), rate * (1 + Math.min(1.2, behind / 2.5)));
         var adv = running || seg.i === -2 || (clock.finished && tl.segs[seg.k + 1] && tl.segs[seg.k + 1].i === -2);
-        if (pb.replay) { adv = !pb.replay.done && !pb.replay.scrub; lim = pb.replay.end; rate = NOMINAL_LINE * 1000 / 2000; if (!adv) rate = 0; }
+        if (pb.replay) { adv = !pb.replay.done && !pb.replay.scrub && !pb.replay.paused; lim = pb.replay.end; rate = NOMINAL_LINE * 1000 / 2000; if (!adv) rate = 0; }
         // La retirada final va a su ritmo (unos 20 s), sea cual sea la velocidad de la narración.
         if (clock.finished && (seg.i === -2 || pb.s >= seg.s1 - 1)) rate = Math.min(rate, 1.15);
         if (adv) pb.s += dt * rate / SAMPLE_DT;
         var heldT = 0;
         if (pb.s > lim) { heldT = (pb.s - lim) * SAMPLE_DT; pb.s = lim; }
-        if (pb.replay && !pb.replay.done && !pb.replay.scrub && pb.s >= lim) { pb.replay.done = true; showBanner('Fin de la repetición'); }
+        if (pb.replay && !pb.replay.done && !pb.replay.scrub && pb.s >= lim) { pb.replay.done = true; showBanner('Fin de la repetición'); replayPlayBtn(); }
         if (pb.replay && !pb.replay.scrub && ui.slider) ui.slider.value = String(Math.round(pb.s));
         // Fundido en el cambio de campo: se oscurece, cada uno aparece en su mitad y vuelve la imagen.
         var swapNow = false;
@@ -6631,6 +6638,8 @@
     }
 
     function onPlayClick() {
+        // S46: en la repetición, el botón solo pausa/reanuda la repetición (al acabar, la vuelve a poner).
+        if (pb.replay) { if (pb.replay.done) restartReplay(); else pb.replay.paused = !pb.replay.paused; replayPlayBtn(); return; }
         var d = data();
         if (!d) return;
         if (d.started && d.finished) return;   // S44: el partido ya no se reinicia desde la vista
