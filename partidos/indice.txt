@@ -6,7 +6,7 @@ ACTUALIZADO: 2026-12-10 20:40 · 10 dic 2026 · 20:30
 COMPETICION: Copa TSM · Cuartos de final
 FECHA: Jue 10 Dic
 partido;local;visitante;archivo
-ajx-rbl;Ajax;RB Leipzig;ajx-rbl.txt
 bay-vil;Bayern de Múnich;Villarreal;bay-vil.txt
-fcb-liv;Barcelona;Liverpool;fcb-liv.txt
 mci-ble;Manchester City;Bayer Leverkusen;mci-ble.txt
+ajx-rbl;Ajax;RB Leipzig;ajx-rbl.txt
+fcb-liv;Barcelona;Liverpool;fcb-liv.txt
