@@ -1,34 +1,12 @@
 # Narrador Dinámico · Partidos disponibles
 # Se SUSTITUYE entero en cada tanda (no se acumula). Una sección por competición:
 #   COMPETICION: nombre / FECHA: texto / partido;local;visitante;archivo / una línea por partido
-ACTUALIZADO: 2026-12-08 21:06 · 8 dic 2026 · 20:30
+ACTUALIZADO: 2026-12-10 20:40 · 10 dic 2026 · 20:30
 
-COMPETICION: UEFA Champions League · Jornada 5
-FECHA: Mar 8 Dic
+COMPETICION: Copa TSM · Cuartos de final
+FECHA: Jue 10 Dic
 partido;local;visitante;archivo
-ble-atm;Bayer Leverkusen;Atlético de Madrid;ble-atm.txt
-che-juv;Chelsea;Juventus;che-juv.txt
-fcb-rma;Barcelona;Real Madrid;fcb-rma.txt
-liv-psg;Liverpool;PSG;liv-psg.txt
-man-bay;Manchester United;Bayern de Múnich;man-bay.txt
-tot-int;Tottenham Hotspur;Inter de Milán;tot-int.txt
-
-COMPETICION: UEFA Europa League · Jornada 5
-FECHA: Mar 8 Dic
-partido;local;visitante;archivo
-asv-mil;Aston Villa;Milan;asv-mil.txt
-bdo-vil;Borussia Dortmund;Villarreal;bdo-vil.txt
-mci-ata;Manchester City;Atalanta;mci-ata.txt
-nap-ars;Nápoles;Arsenal;nap-ars.txt
-new-sev;Newcastle United;Sevilla;new-sev.txt
-rbl-ajx;RB Leipzig;Ajax;rbl-ajx.txt
-
-COMPETICION: Copa Libertadores · Jornada 5
-FECHA: Mar 8 Dic
-partido;local;visitante;archivo
-ame-uca;Club América;Universidad Católica;ame-uca.txt
-boc-riv;Boca Juniors;River Plate;boc-riv.txt
-cor-nac;Corinthians;Nacional;cor-nac.txt
-fla-pal;Flamengo;Palmeiras;fla-pal.txt
-gxy-mia;Los Angeles Galaxy;Inter Miami;gxy-mia.txt
-pen-rac;Peñarol;Racing Club;pen-rac.txt
+ajx-rbl;Ajax;RB Leipzig;ajx-rbl.txt
+bay-vil;Bayern de Múnich;Villarreal;bay-vil.txt
+fcb-liv;Barcelona;Liverpool;fcb-liv.txt
+mci-ble;Manchester City;Bayer Leverkusen;mci-ble.txt
