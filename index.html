@@ -6600,6 +6600,13 @@
             }
         }
 
+        // S47: frases de lluvia de esms_real (incidents_t483.go): «El césped está húmedo: llovizna fina…», «Cae una lluvia ligera…»,
+        // «Condiciones de lluvia suave al inicio. Terreno algo pesado», «Llovizna ocasional…». No cuentan «lluvia de compañeros/objetos»,
+        // «bajaba con nieve», «pisa un charco» ni «césped demasiado mojado» (frases sueltas del language.dat antiguo).
+        const RAIN_RE = /llovizna|lloviend|cae\s+(?:una\s+)?lluvia(?!\s+de\b)|lluvia\s+(?:ligera|suave|fina|intensa|torrencial|persistente)|condiciones\s+de\s+lluvia|c[eé]sped\s+est[aá]\s+h[uú]medo|terreno\s+algo\s+pesado|\blluvios[oa]\b|aguacero|chaparr[oó]n|chubasco/i;
+        function narrationMentionsRain(lines) {
+            return (lines || []).some(l => RAIN_RE.test(String(l)));
+        }
         function generateWeatherInfo() {
             if (customWeather && customWeather.type) {
                 let temperature = customWeather.temperature;
@@ -6621,19 +6628,9 @@
                 return `${customWeather.type}, ${temperature} °C`;
             }
             
-            const weatherTypes = ['Soleado', 'Nublado', 'Lluvioso'];
-            const probabilities = [0.6, 0.3, 0.1];
-            
-            let random = Math.random();
-            let selectedWeather = '';
-            let cumulative = 0;
-            for (let i = 0; i < probabilities.length; i++) {
-                cumulative += probabilities[i];
-                if (random <= cumulative) {
-                    selectedWeather = weatherTypes[i];
-                    break;
-                }
-            }
+            // S47: clima coherente con la narración. Si esms_real narra lluvia (frase del árbitro en el minuto 0),
+            // «Lluvioso»; si no, solo «Soleado» (de noche, «Despejado») o «Nublado», nunca «Lluvioso».
+            const selectedWeather = narrationMentionsRain(originalNarrationLines) ? 'Lluvioso' : (Math.random() < 0.65 ? 'Soleado' : 'Nublado');
             
             let minTemp, maxTemp;
             switch (selectedWeather) {
@@ -7534,6 +7531,8 @@
                 let m;
                 if ((m = line.match(/^COMPETICI[OÓ]N\s*:\s*(.+)$/i))) { g = { comp: m[1].trim(), fecha: '', items: [] }; groups.push(g); return; }
                 if ((m = line.match(/^FECHA\s*:\s*(.+)$/i))) { if (g) g.fecha = m[1].trim(); return; }
+                if ((m = line.match(/^CALENDARIO\s*:\s*(.+)$/i))) { if (g) g.calendario = m[1].trim(); return; }   // S47 (opcional): h164 · PRIMERA DIVISIÓN
+                if ((m = line.match(/^JORNADA\s*:\s*(\d+)\s*$/i))) { if (g) g.jornada = +m[1]; return; }        // S47 (opcional)
                 if (/^[A-ZÁÉÍÓÚ ]+\s*:/.test(line)) return;             // otras cabeceras (TANDA:, ACTUALIZADO:)
                 if (/^partido\s*;/i.test(line)) return;                  // cabecera de columnas
                 const c = line.split(';').map(x => x.trim());
@@ -7549,6 +7548,7 @@
                 const r = await fetch('partidos/' + encodeURIComponent(it.file) + '?v=' + Date.now(), { cache: 'no-store' });
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 textarea.value = await r.text();
+                if (window.NarrLive) NarrLive.setPreloaded(it, textarea.value);   // S47: «Otros marcadores»
                 validateAndParse();
             } catch (e) {
                 alert('No se pudo cargar el partido. Puedes pegarlo a mano.');
@@ -7564,6 +7564,7 @@
                 groups = parsePartidosIndex(await r.text());
             } catch (e) { return; }
             if (!groups.length) return;
+            if (window.NarrLive) NarrLive.setGroups(groups);   // S47
             const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
             box.innerHTML = '<h3>Partidos disponibles</h3>' + groups.map((g, gi) =>
                 (g.comp ? `<div class="pd-comp">${esc(g.comp)}${g.fecha ? `<small>${esc(g.fecha)}</small>` : ''}</div>` : '') +
@@ -9350,6 +9351,328 @@
         };
         window.highlightStatsCells = highlightStatsCells;
         window.toggleStatsView = toggleStatsView;
+    </script>
+    <script>
+    /* S47: «Otros marcadores» (marcadores en directo de los demás partidos precargados de la misma competición,
+       al mismo minuto que el partido principal) y pestaña «Clasificación» en vivo. Sin estado: todo se recalcula
+       a partir del minuto que muestra #minute (Retroceder, Pausar, Ir al final y Reiniciar se reflejan al momento). */
+    (function () {
+        'use strict';
+        const CAL_BASE = 'https://www.tusoccermanager.com/';
+        const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+        const esc = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+        // ---------- Núcleo puro (probado en Node) ----------
+        // Informe -> { home, away, events[{side,type,minute,label,player,isPenalty,isOwnGoal}], endMin, pens }
+        function parseMatch(text, home, away) {
+            const h = extractMatchHighlights(text);
+            const events = [];
+            ['home', 'away'].forEach(side => {
+                // esms_real lista el gol en propia puerta («X (65) autogol») en el equipo beneficiado: suma a ese lado.
+                h[side].goals.forEach(e => events.push({ side, type: 'goal', minute: e.minute, label: e.label, player: e.player, isPenalty: !!e.isPenalty, isOwnGoal: !!e.isOwnGoal }));
+                h[side].redCards.forEach(e => events.push({ side, type: 'red', minute: e.minute, label: e.label, player: e.player }));
+                h[side].missedPens.forEach(e => events.push({ side, type: 'miss', minute: e.minute, label: e.label, player: e.player }));
+            });
+            events.sort((a, b) => a.minute - b.minute);
+            let endMin = 90;
+            String(text).split(/\r?\n/).forEach(l => {
+                const m = l.match(/^\s*Min\.\s*(\d+(?:\+\d+)?)\s*:/) || l.match(/Minuto de juego\s+(\d+(?:\+\d+)?)/);
+                if (m) { const v = minuteValue(m[1]); if (!isNaN(v) && v > endMin) endMin = v; }
+            });
+            const rf = String(text).match(/Resultado final\s*:\s*(.+)/);
+            const pm = rf && rf[1].match(/\(\s*pen\S*\s*(\d+)\s*-\s*(\d+)\s*\)/i);
+            const pens = pm ? { home: +pm[1], away: +pm[2] } : null;
+            return { home, away, events, endMin, pens };
+        }
+        // cur: null = sin empezar; número (minuteValue); Infinity = finalizado / tanda del partido principal
+        function scoreAt(pm, cur) {
+            const r = { hg: 0, ag: 0, events: [], fin: false, started: cur != null };
+            if (cur == null) return r;
+            r.fin = cur === Infinity || cur > pm.endMin;
+            pm.events.forEach(e => {
+                if (!r.fin && e.minute > cur) return;
+                r.events.push(e);
+                if (e.type === 'goal') { if (e.side === 'home') r.hg++; else r.ag++; }
+            });
+            return r;
+        }
+        function minuteFromText(txt, hasStartButton) {
+            if (hasStartButton) return null;
+            const t = String(txt || '').trim();
+            if (!t) return null;
+            if (/finalizado|tanda/i.test(t)) return Infinity;
+            const m = t.match(/Minuto\s+(\d+(?:\+\d+)?)/i);
+            if (!m) return null;
+            const v = minuteValue(m[1]);
+            return isNaN(v) ? null : v;
+        }
+        // Calendario del foro (<pre> con «(SECCIÓN)», «Jornada N», «A 1 - 0 B» / «A - B»)
+        function parseCalendar(html) {
+            let txt = String(html || '');
+            const pre = txt.match(/<pre[^>]*>([\s\S]*?)<\/pre>/i);
+            if (pre) txt = pre[1];
+            txt = txt.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+            const sections = []; let sec = null, jn = null;
+            txt.split(/\r?\n/).forEach(raw => {
+                const line = raw.trim(); if (!line) return;
+                let m;
+                if ((m = line.match(/^\((.+)\)$/))) { sec = { name: m[1].trim(), matches: [] }; sections.push(sec); jn = null; return; }
+                if ((m = line.match(/^Jornada\s+(\d+)\b/i))) { jn = +m[1]; return; }
+                if (!sec) { sec = { name: '', matches: [] }; sections.push(sec); }
+                if (jn == null) return;   // eliminatorias (sin jornada): no cuentan para la tabla
+                if ((m = line.match(/^(.+?)\s+(\d+)(?:\s*\(\d+\))?\s+-\s+(\d+)(?:\s*\(\d+\))?\s+(.+)$/))) {
+                    sec.matches.push({ j: jn, home: m[1].trim(), away: m[4].trim(), hg: +m[2], ag: +m[3] });
+                } else if ((m = line.match(/^(.+?)\s+-\s+(.+)$/))) {
+                    sec.matches.push({ j: jn, home: m[1].trim(), away: m[2].trim(), hg: null, ag: null });
+                }
+            });
+            return sections.filter(s => s.matches.length);
+        }
+        // Bloque COMPETICION -> { url, pick(secName), multi, jornada } o null (eliminatoria / sin tabla)
+        function compInfo(group) {
+            const name = norm(group && group.comp);
+            let jornada = group && group.jornada ? +group.jornada : NaN;
+            if (isNaN(jornada)) { const m = name.match(/jornada\s+(\d+)/); jornada = m ? +m[1] : NaN; }
+            if (isNaN(jornada) || /octavos|cuartos|semifinal|\bfinal\b|eliminatori|ronda previa|playoff/.test(name.replace(/jornada\s+\d+/, ''))) return null;
+            const any = () => true, sec = s => n => norm(n).includes(s);
+            if (group && group.calendario) {
+                const m = String(group.calendario).match(/(h\d+[\w-]*)\s*(?:[·|;,-]\s*(.+))?$/i);
+                if (m) return { url: CAL_BASE + m[1], pick: m[2] ? sec(norm(m[2])) : any, multi: !m[2], jornada };
+            }
+            if (/primera/.test(name)) return { url: CAL_BASE + 'h164-fixturesseason38-html', pick: sec('primera'), multi: false, jornada };
+            if (/segunda/.test(name)) return { url: CAL_BASE + 'h164-fixturesseason38-html', pick: sec('segunda'), multi: false, jornada };
+            if (/superliga/.test(name)) return { url: CAL_BASE + 'h178-superligaamericasfixturest38-html', pick: sec(/clausura/.test(name) ? 'clausura' : 'apertura'), multi: false, jornada };
+            if (/champions/.test(name)) return { url: CAL_BASE + 'h176-championsleaguefixturest38-html', pick: any, multi: false, jornada };
+            if (/europa league/.test(name)) return { url: CAL_BASE + 'h177-europaleaguefixturest38-html', pick: any, multi: false, jornada };
+            if (/libertadores/.test(name)) return { url: CAL_BASE + 'h179-libertadoresfixturest38-html', pick: any, multi: true, jornada };
+            if (/copa tsm/.test(name)) return { url: CAL_BASE + 'h187-copatsmfixturest38-html', pick: n => /grupo/.test(norm(n)), multi: true, jornada };
+            return null;
+        }
+        function emptyRow(n) { return { nombre: n, pj: 0, g: 0, e: 0, p: 0, gf: 0, gc: 0, dif: 0, pts: 0 }; }
+        function addResult(t, a, b, ga, gb) {
+            const A = t[a], B = t[b]; if (!A || !B) return;
+            A.pj++; B.pj++; A.gf += ga; A.gc += gb; B.gf += gb; B.gc += ga;
+            if (ga > gb) { A.pts += 3; A.g++; B.p++; } else if (ga < gb) { B.pts += 3; B.g++; A.p++; } else { A.pts++; B.pts++; A.e++; B.e++; }
+            A.dif = A.gf - A.gc; B.dif = B.gf - B.gc;
+        }
+        const sortRows = (a, b) => b.pts - a.pts || b.dif - a.dif || b.gf - a.gf || a.nombre.localeCompare(b.nombre, 'es');
+        // Tabla: jornadas < N del calendario (la N se ignora siempre) + resultados en vivo de la jornada N.
+        function computeTable(section, N, live) {
+            const base = {}, now = {};
+            section.matches.forEach(m => { [m.home, m.away].forEach(n => { if (!base[n]) { base[n] = emptyRow(n); now[n] = emptyRow(n); } }); });
+            const byNorm = {}; Object.keys(base).forEach(n => byNorm[norm(n)] = n);
+            section.matches.forEach(m => {
+                if (m.j < N && m.hg != null) { addResult(base, m.home, m.away, m.hg, m.ag); addResult(now, m.home, m.away, m.hg, m.ag); }
+            });
+            (live || []).forEach(r => {
+                const a = byNorm[norm(r.home)], b = byNorm[norm(r.away)];
+                if (a && b) addResult(now, a, b, r.hg, r.ag);
+            });
+            const prev = Object.values(base).sort(sortRows), prevPos = {};
+            prev.forEach((r, i) => prevPos[r.nombre] = i + 1);
+            return Object.values(now).sort(sortRows).map((r, i) => Object.assign(r, { pos: i + 1, prevPos: prevPos[r.nombre] }));
+        }
+        function sectionHasTeam(section, team) { const t = norm(team); return section.matches.some(m => norm(m.home) === t || norm(m.away) === t); }
+
+        // ---------- Estado e interfaz ----------
+        const S = { groups: [], pre: null, matches: [], mainPm: null, info: null, sections: null, secIdx: 0, tab: 'scores', open: false, lastKey: '' };
+
+        function setGroups(groups) { S.groups = groups || []; }
+        async function setPreloaded(it, text) {
+            const g = S.groups.find(x => x.items.indexOf(it) !== -1) || null;
+            const token = {};
+            S.pre = g ? { group: g, slug: it.slug, file: it.file, text, token } : null;
+            S.matches = []; S.mainPm = null; S.sections = null; S.secIdx = 0; S.info = null; S.lastKey = '';
+            closePopup();
+            if (!S.pre) { refresh(); return; }
+            try { S.mainPm = parseMatch(text, it.home, it.away); } catch (e) { S.mainPm = null; }
+            S.info = compInfo(g);
+            refresh();
+            const others = g.items.filter(x => x !== it);
+            const loaded = await Promise.all(others.map(async x => {
+                try {
+                    const r = await fetch('partidos/' + encodeURIComponent(x.file) + '?v=' + Date.now(), { cache: 'no-store' });
+                    if (!r.ok) return null;
+                    return parseMatch(await r.text(), x.home, x.away);
+                } catch (e) { return null; }
+            }));
+            if (!S.pre || S.pre.token !== token) return;
+            S.matches = loaded.filter(Boolean);
+            if (S.info) {
+                try {
+                    const r = await fetch(S.info.url, { cache: 'no-cache' });
+                    if (r.ok) {
+                        const secs = parseCalendar(await r.text()).filter(s => S.info.pick(s.name));
+                        if (!S.pre || S.pre.token !== token) return;
+                        S.sections = secs.length ? (S.info.multi ? secs : [secs[0]]) : null;
+                        const k = S.sections ? S.sections.findIndex(s => sectionHasTeam(s, it.home)) : -1;
+                        S.secIdx = k >= 0 ? k : 0;
+                    }
+                } catch (e) { S.sections = null; }
+            }
+            S.lastKey = ''; refresh();
+        }
+        function isActive() {
+            const ta = document.getElementById('input');
+            return !!(S.pre && ta && ta.value === S.pre.text && S.matches.length);
+        }
+        function currentMinute() {
+            const el = document.getElementById('minute');
+            if (!el) return null;
+            return minuteFromText(el.textContent, !!el.querySelector('#startButton'));
+        }
+        const RED_SVG = '<svg class="lv-red" viewBox="0 0 11 15" width="9" height="12" aria-hidden="true"><rect x="0.5" y="0.5" width="10" height="14" rx="1.8" fill="#e11d48" stroke="#7f1d1d"/></svg>';
+        function evHtml(list) {
+            return list.map(e => {
+                const lab = (e.label || e.minute) + "'";
+                if (e.type === 'goal') return '<div class="lv-ev">⚽ ' + esc(e.player) + ' ' + lab + (e.isPenalty ? ' (p)' : '') + (e.isOwnGoal ? ' (p.p.)' : '') + '</div>';
+                if (e.type === 'red') return '<div class="lv-ev" title="Tarjeta roja">' + RED_SVG + ' ' + esc(e.player) + ' ' + lab + '</div>';
+                return '<div class="lv-ev lv-miss" title="Penalti fallado">' + (typeof MISSED_PEN_SVG !== 'undefined' ? MISSED_PEN_SVG : '✗') + ' ' + esc(e.player) + ' ' + lab + '</div>';
+            }).join('');
+        }
+        function minLabel(cur) {
+            if (cur == null) return 'Previa';
+            if (cur === Infinity) return 'FIN';
+            const b = Math.floor(cur), x = Math.round((cur - b) * 100);
+            return x ? b + '+' + x + "'" : b + "'";
+        }
+        function scoresHtml(cur) {
+            return S.matches.map(pm => {
+                const s = scoreAt(pm, cur);
+                const tag = s.fin ? 'FIN' : minLabel(cur);
+                const pens = s.fin && pm.pens ? '<div class="lv-pens">Penaltis: ' + pm.pens.home + '-' + pm.pens.away + '</div>' : '';
+                return '<div class="lv-match"><div class="lv-row"><span class="lv-team lv-h">' + esc(pm.home) + '</span>' +
+                    '<span class="lv-score">' + (s.started ? s.hg + ' - ' + s.ag : '0 - 0') + '</span><span class="lv-team lv-a">' + esc(pm.away) + '</span>' +
+                    '<span class="lv-tag' + (s.fin ? ' fin' : (s.started ? ' live' : '')) + '">' + tag + '</span></div>' + pens +
+                    ((s.events.length) ? '<div class="lv-evs"><div class="lv-col">' + evHtml(s.events.filter(e => e.side === 'home')) + '</div><div class="lv-col lv-col-a">' + evHtml(s.events.filter(e => e.side === 'away')) + '</div></div>' : '') +
+                    '</div>';
+            }).join('') || '<div class="lv-empty">No hay otros partidos de esta competición.</div>';
+        }
+        function liveResults(cur) {
+            if (cur == null || cur <= 0) return [];
+            const all = (S.mainPm ? [S.mainPm] : []).concat(S.matches);
+            return all.map(pm => { const s = scoreAt(pm, cur); return { home: pm.home, away: pm.away, hg: s.hg, ag: s.ag }; });
+        }
+        function tableHtml(cur) {
+            if (!S.sections) return '<div class="lv-empty">Cargando clasificación…</div>';
+            const sec = S.sections[S.secIdx] || S.sections[0];
+            const rows = computeTable(sec, S.info.jornada, liveResults(cur));
+            const mainT = S.mainPm ? [norm(S.mainPm.home), norm(S.mainPm.away)] : [];
+            const btns = S.sections.length > 1 ? '<div class="lv-groups">' + S.sections.map((s, i) => '<button type="button" data-sec="' + i + '" class="' + (i === S.secIdx ? 'on' : '') + '">' + esc(s.name.replace(/^grupo/i, 'Grupo')) + '</button>').join('') + '</div>' : '';
+            const head = '<div class="lv-tnote">' + (cur != null && cur > 0 ? 'En vivo · ' + minLabel(cur) : 'Antes de la jornada ' + S.info.jornada) + '</div>';
+            return btns + head + '<table class="lv-table"><thead><tr><th>#</th><th class="lv-tn">Equipo</th><th title="Partidos jugados">PJ</th><th title="Diferencia de goles">DG</th><th title="Puntos">PTS</th><th></th></tr></thead><tbody>' +
+                rows.map(r => {
+                    const d = r.prevPos ? r.prevPos - r.pos : 0;
+                    const arr = cur != null && cur > 0 && d ? '<span class="' + (d > 0 ? 'lv-up' : 'lv-down') + '" title="' + (d > 0 ? 'Sube ' : 'Baja ') + Math.abs(d) + (Math.abs(d) === 1 ? ' posición' : ' posiciones') + '">' + (d > 0 ? '▲' : '▼') + Math.abs(d) + '</span>' : '';
+                    return '<tr class="' + (mainT.indexOf(norm(r.nombre)) !== -1 ? 'lv-me' : '') + '"><td>' + r.pos + '</td><td class="lv-tn">' + esc(r.nombre) + '</td><td>' + r.pj + '</td><td>' + (r.dif > 0 ? '+' : '') + r.dif + '</td><td><b>' + r.pts + '</b></td><td class="lv-chg">' + arr + '</td></tr>';
+                }).join('') + '</tbody></table>';
+        }
+        function render(force) {
+            const pop = document.getElementById('lv-popup'); if (!pop || !S.open) return;
+            const cur = currentMinute();
+            const hasTable = !!S.info;
+            if (!hasTable && S.tab === 'table') S.tab = 'scores';
+            const key = [cur, S.tab, S.secIdx, S.matches.length, !!S.sections, hasTable].join('|');
+            if (!force && key === S.lastKey) return;
+            S.lastKey = key;
+            pop.querySelector('[data-tab="table"]').hidden = !hasTable;
+            pop.querySelectorAll('.lv-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+            pop.querySelector('.lv-body').innerHTML = S.tab === 'table' ? tableHtml(cur) : scoresHtml(cur);
+        }
+        function refresh() {
+            const btn = document.getElementById('lv-btn');
+            const on = isActive();
+            if (btn) btn.hidden = !on;
+            document.body.classList.toggle('lv-has-btn', on);
+            if (!on) { closePopup(); return; }
+            render(false);
+        }
+        function closePopup() { S.open = false; const p = document.getElementById('lv-popup'); if (p) p.hidden = true; }
+        function openPopup() {
+            const p = document.getElementById('lv-popup'); if (!p) return;
+            S.open = true; p.hidden = false; S.lastKey = '';
+            if (!p.dataset.placed) {
+                const sb = document.getElementById('scoreboard'), r = sb ? sb.getBoundingClientRect() : { right: window.innerWidth, top: 60 };
+                const w = p.offsetWidth || 340;
+                p.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w - 10)) + 'px';
+                p.style.top = Math.max(8, Math.min(window.innerHeight - 120, r.top + 40)) + 'px';
+                p.dataset.placed = '1';
+            }
+            clamp(p); render(true);
+        }
+        function clamp(p) {
+            const w = p.offsetWidth, h = p.offsetHeight;
+            let x = parseFloat(p.style.left) || 0, y = parseFloat(p.style.top) || 0;
+            x = Math.max(0, Math.min(window.innerWidth - w, x)); y = Math.max(0, Math.min(window.innerHeight - Math.min(h, 44), y));
+            p.style.left = x + 'px'; p.style.top = y + 'px';
+        }
+        const CSS = [
+            '#lv-btn{position:absolute;top:6px;right:8px;z-index:5;display:inline-flex;align-items:center;gap:5px;padding:3px 9px 3px 7px;font-size:11px;font-weight:700;letter-spacing:.3px;border-radius:999px;border:1px solid rgba(139,92,246,.55);background:rgba(30,30,48,.9);color:#e9e4ff;cursor:pointer;font-family:inherit;line-height:1.4}',
+            '#lv-btn:hover{filter:brightness(1.2)}#lv-btn[hidden]{display:none}',
+            '#lv-btn svg .lv-dot{animation:lvPulse 1.4s ease-in-out infinite}#lv-btn svg .lv-ring{transform-origin:6px 6px;animation:lvRing 1.4s ease-out infinite}',
+            '@keyframes lvPulse{0%,100%{opacity:1}50%{opacity:.35}}@keyframes lvRing{0%{transform:scale(.5);opacity:.9}100%{transform:scale(1.15);opacity:0}}',
+            'body.lv-has-btn .sb-reds.away{top:32px}',
+            '#lv-popup{position:fixed;z-index:9000;width:min(360px,calc(100vw - 16px));max-height:min(70vh,560px);display:flex;flex-direction:column;background:linear-gradient(180deg,#2a2a3e 0%,#1e1e30 100%);border:2px solid #533d7d;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.55);color:#e5e7eb;font-size:12px}',
+            '#lv-popup[hidden]{display:none}',
+            '#lv-popup .lv-head{display:flex;align-items:center;gap:6px;padding:7px 10px;cursor:move;touch-action:none;user-select:none;background:rgba(83,61,125,.45);border-radius:8px 8px 0 0;font-weight:700;color:#c4b5fd;letter-spacing:.5px;text-transform:uppercase;font-size:12px}',
+            '#lv-popup .lv-head span{flex:1}#lv-popup .lv-x{background:none;border:0;color:#e5e7eb;font-size:18px;line-height:1;cursor:pointer;padding:0 2px}',
+            '#lv-popup .lv-tabs{display:flex;gap:4px;padding:6px 8px 0}#lv-popup .lv-tabs button{flex:1;padding:5px;border:1px solid rgba(139,92,246,.4);background:rgba(30,30,48,.8);color:#b8b8d1;border-radius:6px 6px 0 0;cursor:pointer;font-size:12px;font-family:inherit}',
+            '#lv-popup .lv-tabs button.on{background:linear-gradient(135deg,#4c1d95,#6d28d9);color:#fff}#lv-popup .lv-tabs button[hidden]{display:none}',
+            '#lv-popup .lv-body{overflow:auto;padding:8px;border-top:1px solid rgba(139,92,246,.35)}',
+            '#lv-popup .lv-match{padding:6px 4px;border-bottom:1px solid rgba(255,255,255,.08)}#lv-popup .lv-match:last-child{border-bottom:0}',
+            '#lv-popup .lv-row{display:grid;grid-template-columns:1fr auto 1fr 38px;align-items:center;gap:6px}',
+            '#lv-popup .lv-team{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#lv-popup .lv-h{text-align:right}',
+            '#lv-popup .lv-score{font-weight:800;font-size:14px;padding:1px 7px;border-radius:5px;background:rgba(0,0,0,.35);min-width:44px;text-align:center}',
+            '#lv-popup .lv-tag{font-size:10px;text-align:center;border-radius:4px;padding:1px 3px;color:#b8b8d1}#lv-popup .lv-tag.live{color:#4ade80}#lv-popup .lv-tag.fin{color:#fbbf24;font-weight:700}',
+            '#lv-popup .lv-pens{text-align:center;font-size:10px;color:#fbbf24;margin-top:2px}',
+            '#lv-popup .lv-evs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:3px;font-size:10.5px;opacity:.85;font-style:italic}#lv-popup .lv-col{text-align:right}#lv-popup .lv-col-a{text-align:left}',
+            '#lv-popup .lv-ev svg{vertical-align:-2px}#lv-popup .lv-miss{color:#f8a5a5}',
+            '#lv-popup .lv-empty,#lv-popup .lv-tnote{text-align:center;color:#b8b8d1;padding:4px;font-size:11px}',
+            '#lv-popup .lv-groups{display:flex;gap:4px;justify-content:center;margin-bottom:4px}#lv-popup .lv-groups button{padding:3px 8px;font-size:11px;border-radius:6px;border:1px solid rgba(139,92,246,.45);background:rgba(30,30,48,.8);color:#d8d4f0;cursor:pointer;font-family:inherit}#lv-popup .lv-groups button.on{background:#6d28d9;color:#fff}',
+            '#lv-popup .lv-table{width:100%;border-collapse:collapse}#lv-popup .lv-table th,#lv-popup .lv-table td{padding:3px 4px;text-align:center;border-bottom:1px solid rgba(255,255,255,.06)}#lv-popup .lv-table th{color:#b8b8d1;font-size:10.5px}',
+            '#lv-popup .lv-tn{text-align:left!important;white-space:nowrap}#lv-popup tr.lv-me td{background:rgba(139,92,246,.22)}#lv-popup .lv-chg{width:28px;font-size:10px}#lv-popup .lv-up{color:#4ade80}#lv-popup .lv-down{color:#f87171}',
+            'body.theme-simple #lv-btn{background:#fff;color:#3b2a66;border-color:#a78bfa}body.theme-simple #lv-popup{background:#fff;color:#1f2937;border-color:#a78bfa}body.theme-simple #lv-popup .lv-head{background:#ede9fe;color:#4c1d95}body.theme-simple #lv-popup .lv-x{color:#1f2937}body.theme-simple #lv-popup .lv-score{background:#f3f4f6}body.theme-simple #lv-popup .lv-tabs button:not(.on),body.theme-simple #lv-popup .lv-groups button:not(.on){background:#f5f3ff;color:#4c1d95}body.theme-simple #lv-popup .lv-match{border-color:#e5e7eb}',
+            'body.theme-copa-tsm #lv-popup{background:linear-gradient(180deg,#2a0a14 0%,#14040a 100%);border-color:#7f1d3a}body.theme-copa-tsm #lv-popup .lv-head{background:rgba(127,29,58,.5);color:#fbcfe8}'
+        ].join('\n');
+        const LIVE_SVG = '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle class="lv-ring" cx="6" cy="6" r="5" fill="none" stroke="#ef4444" stroke-width="1.5"/><circle class="lv-dot" cx="6" cy="6" r="3" fill="#ef4444"/></svg>';
+        function init() {
+            const sb = document.getElementById('scoreboard'); if (!sb || document.getElementById('lv-btn')) return;
+            const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
+            const btn = document.createElement('button');
+            btn.type = 'button'; btn.id = 'lv-btn'; btn.hidden = true;
+            btn.title = 'Ver marcadores de otros partidos en directo';
+            btn.innerHTML = LIVE_SVG + '<span>Otros marcadores</span>';
+            btn.addEventListener('click', () => { if (S.open) closePopup(); else openPopup(); });
+            sb.appendChild(btn);
+            const pop = document.createElement('div');
+            pop.id = 'lv-popup'; pop.hidden = true; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Otros marcadores');
+            pop.innerHTML = '<div class="lv-head">' + LIVE_SVG.replace('<svg ', '<svg style="flex:none" ') + '<span>Otros marcadores</span><button type="button" class="lv-x" title="Cerrar" aria-label="Cerrar">×</button></div>' +
+                '<div class="lv-tabs"><button type="button" data-tab="scores" class="on">Marcadores</button><button type="button" data-tab="table">Clasificación</button></div><div class="lv-body"></div>';
+            document.body.appendChild(pop);
+            pop.querySelector('.lv-x').addEventListener('click', closePopup);
+            pop.querySelectorAll('.lv-tabs button').forEach(b => b.addEventListener('click', () => { S.tab = b.dataset.tab; render(true); }));
+            pop.querySelector('.lv-body').addEventListener('click', e => { const b = e.target.closest('[data-sec]'); if (b) { S.secIdx = +b.dataset.sec; render(true); } });
+            const head = pop.querySelector('.lv-head'); let drag = null;
+            head.addEventListener('pointerdown', e => {
+                if (e.target.closest('.lv-x')) return;
+                drag = { dx: e.clientX - (parseFloat(pop.style.left) || 0), dy: e.clientY - (parseFloat(pop.style.top) || 0), id: e.pointerId };
+                try { head.setPointerCapture(e.pointerId); } catch (x) {}
+                e.preventDefault();
+            });
+            head.addEventListener('pointermove', e => { if (!drag || e.pointerId !== drag.id) return; pop.style.left = (e.clientX - drag.dx) + 'px'; pop.style.top = (e.clientY - drag.dy) + 'px'; clamp(pop); });
+            const end = e => { if (drag && e.pointerId === drag.id) { drag = null; try { head.releasePointerCapture(e.pointerId); } catch (x) {} } };
+            head.addEventListener('pointerup', end); head.addEventListener('pointercancel', end);
+            window.addEventListener('resize', () => { if (S.open) clamp(pop); });
+            const minuteEl = document.getElementById('minute');
+            if (minuteEl && window.MutationObserver) new MutationObserver(() => refresh()).observe(minuteEl, { childList: true, characterData: true, subtree: true });
+            const ta = document.getElementById('input');
+            if (ta) ta.addEventListener('input', refresh);
+        }
+        if (typeof document !== 'undefined') {
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+        }
+        window.NarrLive = { setGroups, setPreloaded, refresh, _core: { parseMatch, scoreAt, minuteFromText, parseCalendar, compInfo, computeTable, sortRows, sectionHasTeam } };
+    })();
     </script>
     <div id="campo-root"></div>
     <script src="campo.js"></script>
