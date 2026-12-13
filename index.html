@@ -771,6 +771,14 @@
             border-radius: 8px;
             display: block;
         }
+        #xg-wrap { margin-top: 18px; }
+        #xg-header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; font-size: 13px; color: #b8b8d1; }
+        #xg-title { font-weight: 700; letter-spacing: 0.4px; color: #e0e0e0; text-align: center; flex: none; cursor: help; }
+        #xg-header .xg-side { font-weight: 600; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #xg-header .xg-r { text-align: right; }
+        #xg-header .xg-side b { font-size: 17px; font-weight: 800; }
+        #xg-chart { width: 100%; height: 230px; background: #161625; border: 1px solid #533d7d; border-radius: 8px; display: block; }
+        #xg-note { font-size: 12px; color: #8a8aa8; margin: 8px 4px 0; line-height: 1.4; }
         #momentum-note { font-size: 12px; color: #8a8aa8; margin: 10px 4px 0; line-height: 1.4; }
         #pauseButton {
             background: linear-gradient(180deg, #f72585 0%, #b5179e 100%);
@@ -3357,6 +3365,15 @@
                         <div id="momentum-away-label"></div>
                     </div>
                     <svg id="momentum-chart" viewBox="0 0 800 260" preserveAspectRatio="none" role="img" aria-label="Momentum del partido"></svg>
+                    <div id="xg-wrap">
+                        <div id="xg-header">
+                            <div id="xg-home" class="xg-side"></div>
+                            <div id="xg-title" title="Estimación a partir de las ocasiones narradas: penalti 0,76 · mano a mano 0,35 · ocasión media 0,15 · cabezazo 0,10 · tiro 0,08 · falta 0,06 · tiro lejano 0,04 · palo mín. 0,30">Goles esperados (xG)</div>
+                            <div id="xg-away" class="xg-side xg-r"></div>
+                        </div>
+                        <svg id="xg-chart" viewBox="0 0 800 230" height="230" role="img" aria-label="Goles esperados (xG) acumulados"></svg>
+                        <p id="xg-note">xG acumulado según las ocasiones que se van narrando (tiros, paradones, palos, penaltis y goles); los puntos blancos son goles. Es una estimación del Narrador, no un dato oficial del partido.</p>
+                    </div>
                     <p id="momentum-note">El gráfico se va dibujando a medida que avanza el partido, sin adelantar lo que aún no se ha narrado. No cuenta cambios, tácticas ni instrucciones del mánager.</p>
                 </div>
             </div>
@@ -4365,12 +4382,12 @@
                     if (total > 0) homePercent = (homeNum / total) * 100;
                     const barHtml = `
                         <div class="stat-bar-container">
-                            <div class="stat-bar-value">${homeNum}</div>
+                            <div class="stat-bar-value">${statName === 'xG' ? xgFmt(homeNum) : homeNum}</div>
                             <div class="stat-bar">
                                 <div class="stat-bar-home" style="width: ${homePercent}%; background-color: ${homeColor};"></div>
                                 <div class="stat-bar-away" style="width: ${100 - homePercent}%; background-color: ${awayColor};"></div>
                             </div>
-                            <div class="stat-bar-value">${awayNum}</div>
+                            <div class="stat-bar-value">${statName === 'xG' ? xgFmt(awayNum) : awayNum}</div>
                         </div>
                     `;
                     distCell.innerHTML = barHtml;
@@ -4383,6 +4400,9 @@
                     if (statName === 'Posesión') {
                         homeDisplay = homeNum + '%';
                         awayDisplay = awayNum + '%';
+                    } else if (statName === 'xG') {
+                        homeDisplay = xgFmt(homeNum);
+                        awayDisplay = xgFmt(awayNum);
                     }
                     homeCell.textContent = homeDisplay;
                     awayCell.textContent = awayDisplay;
@@ -4513,6 +4533,17 @@
                 const fi = stats.findIndex(st => st.name === 'Faltas');
                 const row = { name: 'Fueras de juego', home: String(off.home), away: String(off.away) };
                 if (fi >= 0) stats.splice(fi + 1, 0, row); else stats.push(row);
+            }
+            // S52: xG total del partido (estimación del Narrador, ver xgScan)
+            if (stats.length > 0 && !stats.some(st => st.name === 'xG')) {
+                try {
+                    const xt = xgTotals(xgEvents());
+                    if (xgEvents().length) {
+                        const xi = stats.findIndex(st => /disparos a puerta/i.test(st.name));
+                        const xrow = { name: 'xG', home: String(Math.round(xt.h * 100) / 100), away: String(Math.round(xt.a * 100) / 100) };
+                        if (xi >= 0) stats.splice(xi + 1, 0, xrow); else stats.push(xrow);
+                    }
+                } catch (e) {}
             }
             return stats.length > 0 ? stats : null;
         }
@@ -6000,8 +6031,206 @@
                 '<text x="'+(L-8)+'" y="'+(T+10)+'" text-anchor="end" fill="#8a8aa8" font-size="10">Local</text>'+
                 '<text x="'+(L-8)+'" y="'+(T+plotH-2)+'" text-anchor="end" fill="#8a8aa8" font-size="10">Visit.</text>'+
                 labels+emptyMsg;
+            try { renderXg(); } catch (e) {}
         }
         window.renderMomentum = renderMomentum;
+
+        // S52: goles esperados (xG). Se calculan UNA vez por narración (cache) leyendo las jugadas de esms_real; la pantalla solo
+        // muestra las ya narradas (índice de línea < lineIndex), así que rebobinar, «Ir al final» o reiniciar funcionan solos.
+        // Pesos (xG por tipo de ocasión): penalti 0,76 · mano a mano / a bocajarro / pase de la muerte / sin oposición 0,35 ·
+        // ocasión media (posición de remate, rechace, 3 contra 2, pase de la muerte) 0,15 · cabezazo 0,10 · tiro normal 0,08 ·
+        // falta directa 0,06 · tiro lejano 0,04. Ajustes: palo/larguero >= 0,30 · rozando el palo >= 0,15 · paradón >= 0,15 ·
+        // tiro bloqueado x0,6 · gol = valor de su tipo de ocasión (mínimo 0,08) · autogol 0 (marca el gol pero no suma xG).
+        const XG_W = { pen: 0.76, clear: 0.35, mid: 0.15, head: 0.10, shot: 0.08, fk: 0.06, far: 0.04, post: 0.30, near: 0.15, bigsave: 0.15, block: 0.6, goalMin: 0.08 };
+        const xgNorm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const XG_SHOT = /\bremat(?!ador)|\bdispar|\bchut|\bdefin|\bempalm|cabece|cabezazo|testaraz|volea|vaselin|\bpica(?:r|rla)?\b|escuadra|busca puerta|derechazo|zurdazo|canonazo|trallazo|obus|misil|bocajarro|zapatazo|\btira\b|mira a puerta|se perfila ante|\bconecta\b|prepara el lanzamiento|mide la distancia|\bla clava\b/;
+        const XG_GOAL = /¡+\s*g[o]{2,}l\b|¡gol!/;
+        const XG_OWN = /autogol|propia (?:puerta|meta)/;
+        const XG_POST = /\b(?:pega|golpea|golpear|rebota|choca|chocado|impacta|estrella|estrellado|parar|cruje|da|toco)(?![a-z])[^.!?¡¿]{0,14}?\b(?:palo|poste|larguero|travesano|madera)\b|(?:^|[¡.!]\s*)al (?:palo|poste|larguero)\b(?!\s+(?:largo|corto))|parte superior del larguero|los palos tambien juegan|besa su palo|base del poste/;
+        const XG_BLOCK = /defensa (?:desvia|despeja a la nada)|toca en un defensa|tapa el remate|mete la pierna|zaga desvia|bloquea|barrera (?:desvia|detiene)|se estrella en la barrera|desvia a corner|en un defensor/;
+        const XG_SAVE = /salva a su equipo|intervencion|punta de los dedos|despeja a punetazos|atrapa (?:el|la) (?:remate|cabezazo|cuero|envio|lanzamiento|disparo|chut)|bloca|parada|responde y agarra|se estira|mano milagrosa|rechaza el disparo|ultimo instante|vuela y|saca la vaselina|sale como un rayo|la detiene|se impone en el mano a mano|reflejos|corta de punos|despeja el cabezazo|desvia el (?:chut|balon|cabezazo|testarazo|disparo)|saca el balon de la zona caliente/;
+        const XG_OFF = /remate se eleva|no encuentra (?:la )?porteria|vallas publicitarias|marcha por la linea de fondo|por encima del larguero|sobre el larguero|\bva alto\b|lejos de la porteria|cabecea fuera|tira fuera|se va ancho|a la grada|desviado|encontro la direccion|pudo precisar|sin direccion|dispara alto|rozando|centimetros|que cerca|tanta elaboracion para nada|va fuera|sale fuera/;
+        const XG_BIG = /milagro|reflejos|gran intervencion|paradon|jugada (?:era|merecia) (?:de )?gol|punta de los dedos/;
+        const XG_NEAR = /rozando|roza\b|centimetros|que cerca|estuvo cerca/;
+        const XG_CLEAR = /mano a mano|uno contra uno|bocajarro|sin oposicion|frente a porteria|aparece solo|deja solo|queda solo|solo ante|cara a cara|ante el portero/;
+        const XG_MID = /posicion de remate|rechace|tres contra dos|dos contra uno|pase de la muerte|en ventaja para|recibe lanzado/;
+        const XG_HEAD = /cabece|cabezazo|testaraz|de cabeza/;
+        const XG_FAR = /desde lejos|fuera del area|larga distancia|misil|zapatazo|canonazo|obus|trallazo/;
+        const XG_FK = /prepara el lanzamiento|mide la distancia|lanzamiento de falta|libre directo/;
+        const XG_PEN_VOID = /(?:no hay|anula|revoca|rectifica|descarta)[^|]{0,40}penalti|penalti[^|]{0,30}(?:anulad|revocad|no confirmad)/;
+        function xgValue(txt, kind) {
+            let v = XG_CLEAR.test(txt) ? XG_W.clear : XG_HEAD.test(txt) ? XG_W.head : XG_FK.test(txt) ? XG_W.fk : XG_FAR.test(txt) ? XG_W.far : XG_MID.test(txt) ? XG_W.mid : XG_W.shot;
+            if (kind === 'post') v = Math.max(v, XG_W.post);
+            else if (kind === 'goal') v = Math.max(v, XG_W.goalMin);
+            else {
+                if (XG_NEAR.test(txt)) v = Math.max(v, XG_W.near);
+                if (kind === 'save' && XG_BIG.test(txt)) v = Math.max(v, XG_W.bigsave);
+                if (kind === 'block') v *= XG_W.block;
+            }
+            return v;
+        }
+        // lines: líneas ORIGINALES de la narración; sideOf(cabecera) -> 1 (local) | -1 (visitante) | 0.
+        // Devuelve [{ i: línea donde se narra el desenlace, m: minuto, s: 1|-1, x: xG, g: ¿gol?, k: tipo }]
+        function xgScan(lines, sideOf) {
+            const out = [];
+            let play = null;
+            const flush = () => {
+                if (play && play.pen && !play.done && !XG_PEN_VOID.test(play.txt)) out.push({ i: play.last, m: play.m, s: play.s, x: XG_W.pen, g: false, k: 'pen' });
+                play = null;
+            };
+            for (let i = 0; i < lines.length; i++) {
+                const raw = String(lines[i] || '');
+                if (/tanda de penaltis/i.test(raw)) break;
+                const h = raw.match(/^\s*(?:Min\.|Minuto de juego)\s*(\d+)(?:\+(\d+))?\s*:/);
+                if (h) {
+                    flush();
+                    play = { m: +h[1] + (h[2] ? (+h[2]) / 100 : 0), s: sideOf(raw), txt: '', shot: false, pen: false, done: false, last: i };
+                }
+                if (!play) continue;
+                play.last = i;
+                if (!play.s) continue;
+                const t = xgNorm(h ? raw.slice(raw.indexOf(':') + 1) : raw).replace(/^\s*\.\.\.\s*/, '').replace(/^\([^)]{1,12}\)\s*/, '');
+                if (!t.trim()) continue;
+                play.txt += ' | ' + t;
+                if (/¡penalti!/.test(raw.toLowerCase())) play.pen = true;
+                if (XG_SHOT.test(t)) play.shot = true;
+                if (play.done) continue;
+                let kind = null;
+                if (XG_GOAL.test(raw.toLowerCase())) kind = XG_OWN.test(play.txt) ? 'own' : 'goal';
+                else if (play.pen) kind = null;
+                else if (XG_POST.test(t)) kind = 'post';
+                else if (play.shot) kind = XG_BLOCK.test(t) ? 'block' : XG_SAVE.test(t) ? 'save' : XG_OFF.test(t) ? 'off' : null;
+                if (!kind) continue;
+                play.done = true;
+                if (kind === 'own') out.push({ i: i, m: play.m, s: play.s, x: 0, g: true, k: 'own' });
+                else if (play.pen) out.push({ i: i, m: play.m, s: play.s, x: XG_W.pen, g: true, k: 'pen' });
+                else out.push({ i: i, m: play.m, s: play.s, x: xgValue(play.txt, kind), g: kind === 'goal', k: kind });
+            }
+            flush();
+            return out;
+        }
+        const xgSide = raw => {
+            const rest = String(raw).slice(String(raw).indexOf(':') + 1).trim();
+            const al = extractTeamAlias(rest); if (!al) return 0;
+            const sd = sideOfAlias(al);
+            return sd === 'home' ? 1 : (sd === 'away' ? -1 : 0);
+        };
+        let xgCache = null;
+        function xgEvents() {
+            const key = originalNarrationLines;
+            if (xgCache && xgCache.arr === key && xgCache.n === key.length && xgCache.h === homeTeamName && xgCache.a === awayTeamName) return xgCache.ev;
+            let ev = [];
+            try { ev = (key && key.length && homeTeamName && awayTeamName) ? xgScan(key, xgSide) : []; } catch (e) { ev = []; }
+            xgCache = { arr: key, n: key ? key.length : 0, h: homeTeamName, a: awayTeamName, ev: ev };
+            return ev;
+        }
+        // Eventos ya narrados (sin adelantar nada): el desenlace está en una línea ya mostrada (< lineIndex) o el partido terminó.
+        function xgShown() {
+            if (!simulationStarted) return [];
+            const ev = xgEvents();
+            if (matchFinished) return ev;
+            const li = (typeof lineIndex === 'number') ? lineIndex : 0;
+            return ev.filter(e => e.i < li);
+        }
+        const xgFmt = v => (Math.round(v * 100) / 100).toFixed(2).replace('.', ',');
+        function xgTotals(list) {
+            const t = { h: 0, a: 0, hg: 0, ag: 0 };
+            (list || xgShown()).forEach(e => { if (e.s > 0) { t.h += e.x; } else { t.a += e.x; } });
+            return t;
+        }
+        function xgAxis() {
+            let end = 90;
+            const cur = simulationStarted ? minuteValue(currentPlayMinute || 0) : 0;
+            if (Math.floor(cur) > 90) end = Math.floor(cur) <= 105 ? 105 : 120;
+            if (matchFinished && Math.floor(cur) > end) end = Math.max(90, Math.ceil(cur));
+            const shown = simulationStarted ? (matchFinished ? Math.max(end, cur) : Math.min(end, Math.max(cur, 0))) : 0;
+            return { end: end, shown: shown };
+        }
+        // Colores muy oscuros (p. ej. negro/azul marino) no se ven sobre el fondo oscuro del gráfico: se aclaran un poco.
+        function xgCol(c) {
+            const m = String(c || '').trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+            if (!m) return '#cbd5e1';
+            let h = m[1]; if (h.length === 3) h = h.replace(/./g, '$&$&');
+            const v = [0, 2, 4].map(k => parseInt(h.substr(k, 2), 16)), lum = 0.299 * v[0] + 0.587 * v[1] + 0.114 * v[2];
+            if (lum >= 110) return '#' + h;
+            const f = Math.min(0.8, (110 - lum) / 110 * 0.9 + 0.2);
+            return '#' + v.map(x => ('0' + Math.round(x + (255 - x) * f).toString(16)).slice(-2)).join('');
+        }
+        function xgSimilar(a, b) {
+            const p = c => { const m = String(c || '').replace('#', ''); const f = m.length === 3 ? m.replace(/./g, '$&$&') : m; return [0, 2, 4].map(k => parseInt(f.substr(k, 2), 16) || 0); };
+            const x = p(a), y = p(b);
+            return Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]) + Math.abs(x[2] - y[2]) < 120;
+        }
+        // SVG (W x H sin escalar: texto nítido). compact = versión de la ventana flotante.
+        function xgSvg(W, H, compact) {
+            const ev = xgShown(), ax = xgAxis(), tot = xgTotals(ev);
+            const hc = xgCol(getTeamColors(homeTeamName || '').primary), ac0 = xgCol(getTeamColors(awayTeamName || '').primary);
+            const dash = xgSimilar(hc, ac0) ? ' stroke-dasharray="7 4"' : '';
+            const L = compact ? 30 : 40, R = 12, T = 12, B = compact ? 22 : 26, fs = compact ? 9 : 11;
+            const plotW = W - L - R, plotH = H - T - B;
+            const mx = Math.max(tot.h, tot.a, 0.01);
+            const stepY = mx <= 1.6 ? 0.5 : (mx <= 4 ? 1 : 2);
+            const ymax = Math.max(1, Math.ceil(mx / stepY - 1e-9) * stepY);
+            const xOf = t => L + (Math.min(t, ax.end) / ax.end) * plotW, yOf = v => T + plotH - (v / ymax) * plotH;
+            let g = '';
+            for (let v = 0; v <= ymax + 1e-9; v += stepY) {
+                g += '<line x1="' + L + '" y1="' + yOf(v).toFixed(1) + '" x2="' + (W - R) + '" y2="' + yOf(v).toFixed(1) + '" stroke="#2a2a40" stroke-width="1"/>' +
+                    '<text x="' + (L - 6) + '" y="' + (yOf(v) + 3.5).toFixed(1) + '" text-anchor="end" fill="#8a8aa8" font-size="' + fs + '">' + xgFmt(v).replace(/,00$/, '').replace(/0$/, '') + '</text>';
+            }
+            const ticks = []; for (let t = 0; t <= ax.end; t += (compact ? 30 : 15)) ticks.push(t);
+            if (ticks[ticks.length - 1] !== ax.end && !compact) ticks.push(ax.end);
+            ticks.forEach(t => {
+                g += '<line x1="' + xOf(t).toFixed(1) + '" y1="' + T + '" x2="' + xOf(t).toFixed(1) + '" y2="' + (T + plotH) + '" stroke="#2a2a40" stroke-width="1"/>' +
+                    '<text x="' + xOf(t).toFixed(1) + '" y="' + (H - 7) + '" text-anchor="middle" fill="#8a8aa8" font-size="' + fs + '">' + t + "'" + '</text>';
+            });
+            const line = (side, col, dsh) => {
+                let acc = 0, d = 'M' + xOf(0).toFixed(1) + ' ' + yOf(0).toFixed(1);
+                ev.filter(e => e.s === side && e.x > 0).sort((p, q) => p.m - q.m).forEach(e => { d += ' H' + xOf(e.m).toFixed(1) + ' V' + yOf(acc += e.x).toFixed(1); });
+                const xe = xOf(ax.shown), ye = yOf(acc);
+                const area = ev.length ? d + ' H' + xe.toFixed(1) + ' V' + yOf(0).toFixed(1) + ' Z' : '';
+                d += ' H' + xe.toFixed(1);
+                return (area ? '<path d="' + area + '" fill="' + col + '" opacity="0.10"/>' : '') + '<path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="2.2" stroke-linejoin="round"' + (dsh || '') + '/>' +
+                    (simulationStarted ? '<circle cx="' + xe.toFixed(1) + '" cy="' + ye.toFixed(1) + '" r="3" fill="' + col + '"/>' : '');
+            };
+            const marks = ev.filter(e => e.g).map(e => {
+                const own = e.k === 'own';
+                const sideAcc = ev.filter(q => q.s === e.s && q.x > 0 && (q.m < e.m || (q.m === e.m && q.i <= e.i))).reduce((s, q) => s + q.x, 0);
+                const col = e.s > 0 ? hc : ac0;
+                return '<g><title>' + (own ? 'Gol en propia puerta' : 'Gol') + ' · min ' + Math.floor(e.m) + (e.x ? ' · xG ' + xgFmt(e.x) : '') + '</title><circle cx="' + xOf(e.m).toFixed(1) + '" cy="' + yOf(sideAcc).toFixed(1) + '" r="' + (compact ? 4.5 : 5.5) + '" fill="' + col + '" stroke="#fff" stroke-width="1.6"/>' +
+                    '<circle cx="' + xOf(e.m).toFixed(1) + '" cy="' + yOf(sideAcc).toFixed(1) + '" r="1.6" fill="#fff"/></g>';
+            }).join('');
+            const empty = !simulationStarted ? '<text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" fill="#8a8aa8" font-size="13">El xG aparecerá al comenzar el partido</text>' : '';
+            return '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="#161625"/>' + g + line(1, hc, '') + line(-1, ac0, dash) + marks + empty;
+        }
+        let xgSig = '';
+        function renderXg() {
+            const svg = document.getElementById('xg-chart'); if (!svg) return;
+            const ev = xgShown(), ax = xgAxis();
+            const W = Math.max(300, Math.min(900, Math.round(svg.clientWidth || svg.parentNode.clientWidth || 0))) || 800, H = 230;
+            const sig = [ev.length, ev.length ? ev[ev.length - 1].i : 0, Math.floor(ax.shown * 2), ax.end, W, homeTeamName, awayTeamName, simulationStarted, getTeamColors(homeTeamName || '').primary, getTeamColors(awayTeamName || '').primary].join('|');
+            if (sig === xgSig) return;
+            xgSig = sig;
+            const tot = xgTotals(ev), hc = { primary: xgCol(getTeamColors(homeTeamName || '').primary) }, ac = { primary: xgCol(getTeamColors(awayTeamName || '').primary) };
+            const he = document.getElementById('xg-home'), ae = document.getElementById('xg-away');
+            if (he) { he.style.color = hc.primary; he.innerHTML = '<span class="xg-nm"></span> <b></b>'; he.firstChild.textContent = homeTeamName || 'Local'; he.querySelector('b').textContent = xgFmt(tot.h); }
+            if (ae) { ae.style.color = ac.primary; ae.innerHTML = '<b></b> <span class="xg-nm"></span>'; ae.lastChild.textContent = awayTeamName || 'Visitante'; ae.querySelector('b').textContent = xgFmt(tot.a); }
+            svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H); svg.setAttribute('height', H); svg.innerHTML = xgSvg(W, H, false);
+        }
+        window.renderXg = renderXg;
+        window.xgPopupHtml = function () {
+            const tot = xgTotals(), hc = xgCol(getTeamColors(homeTeamName || '').primary), ac = xgCol(getTeamColors(awayTeamName || '').primary);
+            const e = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+            return '<div class="tp-xgt">Goles esperados (xG)</div><div class="tp-momh"><span style="color:' + e(hc) + '">' + e(homeTeamName || 'Local') + ' ' + xgFmt(tot.h) + '</span><span style="color:' + e(ac) + '">' + xgFmt(tot.a) + ' ' + e(awayTeamName || 'Visitante') + '</span></div>' +
+                '<svg class="tp-xg" viewBox="0 0 330 150" width="330" height="150" style="width:100%;height:auto" aria-hidden="true">' + xgSvg(330, 150, true) + '</svg>';
+        };
+        window.xgTotalsFull = function () { const t = xgTotals(xgEvents()); return t; };
+        (function () {
+            const nar = document.getElementById('narration');
+            let pend = 0;
+            if (nar && window.MutationObserver) new MutationObserver(() => { if (pend) return; pend = setTimeout(() => { pend = 0; try { renderXg(); } catch (e) {} }, 0); }).observe(nar, { childList: true, characterData: true, subtree: true });
+            let rz = 0;
+            window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { try { renderXg(); } catch (e) {} }, 150); });
+        })();
 
         function updatePossessionBar() {
             const bar = document.getElementById('possession-bar');
@@ -9467,7 +9696,35 @@
             return sections.filter(s => s.matches.length);
         }
         // Bloque COMPETICION -> { url, pick(secName), multi, jornada } o null (eliminatoria / sin tabla)
+        // S52: zonas de la clasificación (mismos tramos, colores y textos que las páginas de clasificación del foro: h100, h102, h180-h183, h188).
+        // [desde, hasta, 'r,g,b', alfa de la página, texto]. Si una competición no está aquí, no se colorea (no se inventa nada).
+        const ZONES = {
+            primera: [[1, 1, '74,222,128', .15, '1.º Líder y Champions League'], [2, 6, '52,152,219', .15, '2.º-6.º Champions League'], [7, 9, '230,126,34', .15, '7.º-9.º Europa League'], [10, 10, '255,107,107', .15, '10.º Play-off de descenso y Europa League'], [11, 12, '231,76,60', .15, '11.º-12.º Descenso y Europa League']],
+            segunda: [[1, 1, '74,222,128', .15, '1.º Líder, ascenso y Champions League'], [2, 2, '46,213,115', .15, '2.º Ascenso y Champions League'], [3, 3, '0,206,201', .15, '3.º Play-off de ascenso y Champions League'], [4, 6, '52,152,219', .15, '4.º-6.º Champions League'], [7, 10, '230,126,34', .15, '7.º-10.º Europa League'], [11, 12, '231,76,60', .15, '11.º-12.º Riesgo de perder el equipo y Europa League']],
+            champions: [[1, 1, '74,222,128', .18, '1.º Líder y clasificado'], [2, 8, '52,152,219', .20, '2.º-8.º Clasificados'], [9, 12, '231,76,60', .20, '9.º-12.º Eliminados (pasan a la Conference League)']],
+            europa: [[1, 1, '74,222,128', .18, '1.º Líder y clasificado'], [2, 8, '255,140,26', .20, '2.º-8.º Clasificados'], [9, 12, '0,190,170', .22, '9.º-12.º Pasan a la Conference League']],
+            apertura: [[1, 1, '255,215,0', .20, '1.º Líder / campeón del Apertura']],
+            clausura: [[1, 1, '255,215,0', .20, '1.º Líder / campeón del Clausura']],
+            libertadores: [[1, 2, '52,152,219', .28, '1.º-2.º Clasificados'], [3, 3, '251,191,36', .20, '3.º Clasifica si es de los 2 mejores terceros; si no, Copa Americana'], [4, 4, '249,115,22', .22, '4.º Pasa a la Copa Americana']],
+            copatsm: [[1, 2, '52,152,219', .28, '1.º-2.º Clasificados para octavos'], [3, 3, '251,191,36', .20, '3.º Clasificado si es de los 4 mejores terceros'], [4, 4, '231,76,60', .20, '4.º Eliminado']]
+        };
+        function zoneKey(group) {
+            const n = norm(group && group.comp);
+            if (/primera/.test(n)) return 'primera';
+            if (/segunda/.test(n)) return 'segunda';
+            if (/superliga/.test(n)) return /clausura/.test(n) ? 'clausura' : 'apertura';
+            if (/champions/.test(n)) return 'champions';
+            if (/europa league/.test(n)) return 'europa';
+            if (/libertadores/.test(n)) return 'libertadores';
+            if (/copa tsm/.test(n)) return 'copatsm';
+            return null;
+        }
         function compInfo(group) {
+            const r = compInfoBase(group);
+            if (r) { const k = zoneKey(group); r.zones = k && ZONES[k] ? ZONES[k] : null; }
+            return r;
+        }
+        function compInfoBase(group) {
             const name = norm(group && group.comp);
             let jornada = group && group.jornada ? +group.jornada : NaN;
             if (isNaN(jornada)) { const m = name.match(/jornada\s+(\d+)/); jornada = m ? +m[1] : NaN; }
@@ -9606,12 +9863,16 @@
             const mainT = S.mainPm ? [norm(S.mainPm.home), norm(S.mainPm.away)] : [];
             const btns = S.sections.length > 1 ? '<div class="lv-groups">' + S.sections.map((s, i) => '<button type="button" data-sec="' + i + '" class="' + (i === S.secIdx ? 'on' : '') + '">' + esc(s.name.replace(/^grupo/i, 'Grupo')) + '</button>').join('') + '</div>' : '';
             const head = '<div class="lv-tnote">' + (cur != null && cur > 0 ? 'En vivo · ' + minLabel(cur) : 'Antes de la jornada ' + S.info.jornada) + '</div>';
+            const zones = S.info.zones || [];
+            const zoneOf = pos => zones.find(z => pos >= z[0] && pos <= z[1]);
+            const legend = zones.length ? '<div class="lv-leg">' + zones.map(z => '<span class="lv-li"><i style="background:rgb(' + z[2] + ')"></i>' + esc(z[4]) + '</span>').join('') + '</div>' : '';
             return btns + head + '<table class="lv-table"><thead><tr><th>#</th><th class="lv-tn">Equipo</th><th title="Partidos jugados">PJ</th><th title="Diferencia de goles">DG</th><th title="Puntos">PTS</th><th></th></tr></thead><tbody>' +
                 rows.map(r => {
                     const d = r.prevPos ? r.prevPos - r.pos : 0;
                     const arr = cur != null && cur > 0 && d ? '<span class="' + (d > 0 ? 'lv-up' : 'lv-down') + '" title="' + (d > 0 ? 'Sube ' : 'Baja ') + Math.abs(d) + (Math.abs(d) === 1 ? ' posición' : ' posiciones') + '">' + (d > 0 ? '▲' : '▼') + Math.abs(d) + '</span>' : '';
-                    return '<tr class="' + (mainT.indexOf(norm(r.nombre)) !== -1 ? 'lv-me' : '') + '"><td>' + r.pos + '</td><td class="lv-tn">' + esc(r.nombre) + '</td><td>' + r.pj + '</td><td>' + (r.dif > 0 ? '+' : '') + r.dif + '</td><td><b>' + r.pts + '</b></td><td class="lv-chg">' + arr + '</td></tr>';
-                }).join('') + '</tbody></table>';
+                    const z = zoneOf(r.pos);
+                    return '<tr class="' + (mainT.indexOf(norm(r.nombre)) !== -1 ? 'lv-me' : '') + (z ? ' lv-z' : '') + '"' + (z ? ' style="--zc:' + z[2] + ';--za:' + Math.max(z[3], .2) + '" title="' + esc(z[4]) + '"' : '') + '><td>' + r.pos + '</td><td class="lv-tn">' + esc(r.nombre) + '</td><td>' + r.pj + '</td><td>' + (r.dif > 0 ? '+' : '') + r.dif + '</td><td><b>' + r.pts + '</b></td><td class="lv-chg">' + arr + '</td></tr>';
+                }).join('') + '</tbody></table>' + legend;
         }
         function render(force) {
             const pop = document.getElementById('lv-popup'); if (!pop || !S.open) return;
@@ -9676,8 +9937,8 @@
             '#lv-popup .lv-empty,#lv-popup .lv-tnote{text-align:center;color:#b8b8d1;padding:4px;font-size:11px}',
             '#lv-popup .lv-groups{display:flex;gap:4px;justify-content:center;margin-bottom:4px}#lv-popup .lv-groups button{padding:3px 8px;font-size:11px;border-radius:6px;border:1px solid rgba(139,92,246,.45);background:rgba(30,30,48,.8);color:#d8d4f0;cursor:pointer;font-family:inherit}#lv-popup .lv-groups button.on{background:#6d28d9;color:#fff}',
             '#lv-popup .lv-table{width:100%;border-collapse:collapse}#lv-popup .lv-table th,#lv-popup .lv-table td{padding:3px 4px;text-align:center;border-bottom:1px solid rgba(255,255,255,.06)}#lv-popup .lv-table th{color:#b8b8d1;font-size:10.5px}',
-            '#lv-popup .lv-tn{text-align:left!important;white-space:nowrap}#lv-popup tr.lv-me td{background:rgba(139,92,246,.22)}#lv-popup .lv-chg{width:28px;font-size:10px}#lv-popup .lv-up{color:#4ade80}#lv-popup .lv-down{color:#f87171}',
-            'body.theme-simple #lv-btn{background:#fff;color:#3b2a66;border-color:#a78bfa}body.theme-simple #lv-popup{background:#fff;color:#1f2937;border-color:#a78bfa}body.theme-simple #lv-popup .lv-head{background:#ede9fe;color:#4c1d95}body.theme-simple #lv-popup .lv-x{color:#1f2937}body.theme-simple #lv-popup .lv-score{background:#f3f4f6}body.theme-simple #lv-popup .lv-tabs button:not(.on),body.theme-simple #lv-popup .lv-groups button:not(.on){background:#f5f3ff;color:#4c1d95}body.theme-simple #lv-popup .lv-match{border-color:#e5e7eb}',
+            '#lv-popup .lv-tn{text-align:left!important;white-space:nowrap}#lv-popup tr.lv-me td{background-image:linear-gradient(rgba(139,92,246,.30),rgba(139,92,246,.30));font-weight:700}#lv-popup tr.lv-z{background:rgba(var(--zc),var(--za))}#lv-popup tr.lv-z td:first-child{box-shadow:inset 4px 0 0 rgb(var(--zc))}#lv-popup .lv-leg{display:flex;flex-direction:column;gap:2px;margin-top:7px;padding-top:6px;border-top:1px solid rgba(255,255,255,.1);font-size:10px;line-height:1.3;color:#b8b8d1}#lv-popup .lv-li{display:flex;align-items:flex-start;gap:6px}#lv-popup .lv-li i{flex:none;width:9px;height:9px;border-radius:2px;margin-top:2px}#lv-popup .lv-chg{width:28px;font-size:10px}#lv-popup .lv-up{color:#4ade80}#lv-popup .lv-down{color:#f87171}',
+            'body.theme-simple #lv-btn{background:#fff;color:#3b2a66;border-color:#a78bfa}body.theme-simple #lv-popup{background:#fff;color:#1f2937;border-color:#a78bfa}body.theme-simple #lv-popup .lv-head{background:#ede9fe;color:#4c1d95}body.theme-simple #lv-popup .lv-x{color:#1f2937}body.theme-simple #lv-popup .lv-score{background:#f3f4f6}body.theme-simple #lv-popup .lv-tabs button:not(.on),body.theme-simple #lv-popup .lv-groups button:not(.on){background:#f5f3ff;color:#4c1d95}body.theme-simple #lv-popup .lv-match{border-color:#e5e7eb}body.theme-simple #lv-popup .lv-leg{color:#4b5563;border-color:#e5e7eb}body.theme-simple #lv-popup .lv-table th{color:#4b5563}',
             'body.theme-copa-tsm #lv-popup{background:linear-gradient(180deg,#2a0a14 0%,#14040a 100%);border-color:#7f1d3a}body.theme-copa-tsm #lv-popup .lv-head{background:rgba(127,29,58,.5);color:#fbcfe8}'
         ].join('\n');
         const LIVE_SVG = '<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><circle class="lv-ring" cx="6" cy="6" r="5" fill="none" stroke="#ef4444" stroke-width="1.5"/><circle class="lv-dot" cx="6" cy="6" r="3" fill="#ef4444"/></svg>';
@@ -10106,7 +10367,7 @@
             const svg = $('momentum-chart'); if (!svg) return '';
             const h = $('momentum-home-label'), a = $('momentum-away-label');
             const c = cleanClone(svg); c.setAttribute('class', 'tp-mom'); c.removeAttribute('aria-label');
-            return '<div class="tp-momh"><span style="color:' + esc(h ? h.style.color : '') + '">' + esc(h ? h.textContent : '') + '</span><span style="color:' + esc(a ? a.style.color : '') + '">' + esc(a ? a.textContent : '') + '</span></div>' + c.outerHTML;
+            return '<div class="tp-momh"><span style="color:' + esc(h ? h.style.color : '') + '">' + esc(h ? h.textContent : '') + '</span><span style="color:' + esc(a ? a.style.color : '') + '">' + esc(a ? a.textContent : '') + '</span></div>' + c.outerHTML + (typeof window.xgPopupHtml === 'function' ? window.xgPopupHtml() : '');
         }
         const BUILD = { 'lineups-tab': lineupsHtml, 'stats-tab': statsHtml, 'highlights-tab': eventsHtml, 'ratings-tab': ratingsHtml, 'experience-tab': expHtml, 'momentum-tab': momentumHtml };
         let obs = null;
@@ -10187,7 +10448,7 @@
             '#tp-popup .tp-stats div{max-width:100%}',
             '#tp-popup .tp-rat .ratings-team,#tp-popup .tp-exp .experience-team{width:auto!important;float:none!important;margin:0 0 8px!important;padding:0!important}',
             '#tp-popup .tp-rat h3,#tp-popup .tp-exp h3{font-size:12px;margin:2px 0 4px}#tp-popup .tp-rat ul{list-style:none;margin:0;padding:0}#tp-popup .tp-rat li{padding:2px 0!important;font-size:11px!important;margin:0!important}',
-            '#tp-popup .tp-momh{display:flex;justify-content:space-between;font-weight:800;font-size:11px;margin-bottom:3px}#tp-popup svg.tp-mom{display:block;width:100%;height:120px}',
+            '#tp-popup .tp-momh{display:flex;justify-content:space-between;font-weight:800;font-size:11px;margin-bottom:3px}#tp-popup svg.tp-mom{display:block;width:100%;height:120px}#tp-popup .tp-xgt{margin:10px 0 3px;text-align:center;font-weight:800;font-size:11px;letter-spacing:.3px;opacity:.9}#tp-popup svg.tp-xg{display:block;border-radius:6px}',
             'body.theme-simple #tp-popup{background:#fff;color:#1f2937;border-color:#a78bfa}body.theme-simple #tp-popup .tp-head{background:#ede9fe;color:#4c1d95}body.theme-simple #tp-popup .tp-x{color:#1f2937}body.theme-simple #tp-popup .tp-empty{color:#6b7280}body.theme-simple #tp-popup th,body.theme-simple #tp-popup td,body.theme-simple #tp-popup .tp-evs li{border-color:#e5e7eb}body.theme-simple #tp-popup .tp-min{color:#b45309}',
             'body.theme-copa-tsm #tp-popup{background:linear-gradient(180deg,#2a0a14 0%,#14040a 100%);border-color:#7f1d3a}body.theme-copa-tsm #tp-popup .tp-head{background:rgba(127,29,58,.5);color:#fbcfe8}body.theme-copa-tsm #tp-popup .tp-pos{background:rgba(127,29,58,.55)}'
         ].join('\n');
