@@ -7526,19 +7526,23 @@
             scoreGlowTimeout = setTimeout(() => {
                 scoreEl.classList.remove('score-glow');
             }, 2500);
-            if (goalAudio && !isSeekingNow()) {   // S44: sin sonidos durante el avance silencioso
-                const [home, away] = newScore.split('-').map(Number);
-                const isAwayGoal = away > prevAwayGoals;
+            if (!isSeekingNow()) {   // S44: sin sonidos durante el avance silencioso
+                if (goalFlashSounds > 0) goalFlashSounds--;   // S50: ya sonó al parpadear «¡¡¡GOOOOOOL!!!»
+                else { const [, awayNow] = newScore.split('-').map(Number); playGoalSound(awayNow > prevAwayGoals); }
+            }
+        }
+        // S50: sonido de gol (el propio de Configuración o el de NarrAudio), lanzado en el instante del parpadeo
+        let goalFlashSounds = 0;
+        function playGoalSound(isAwayGoal) {
+            if (goalAudio) {
                 if (backgroundAudio) backgroundAudio.pause();
                 goalAudio.volume = isAwayGoal ? awayGoalVolume : 1.0;
+                try { goalAudio.currentTime = 0; } catch (e) {}
                 goalAudio.play().catch(() => {});
                 goalAudio.onended = () => {
                     if (backgroundAudio && simulationStarted && !matchFinished) backgroundAudio.play().catch(() => {});
                 };
-            } else if (window.NarrAudio && !isSeekingNow()) {   // S48: gol con el sonido por defecto
-                const [, awayNow] = newScore.split('-').map(Number);
-                NarrAudio.goal(awayNow > prevAwayGoals);
-            }
+            } else if (window.NarrAudio) NarrAudio.goal(isAwayGoal);
         }
         
         // S45: «Partidos disponibles». BD de texto en partidos/indice.txt (mismo origen):
@@ -8568,6 +8572,11 @@
                             narrationDiv.className = 'goal-event';
                             lineTeam = scorer;
                             narrHoldMs = 3000;   // S31: el gol se ve al menos 3 s, sea cual sea la velocidad
+                            if (!inShootout && !isSeekingNow()) {   // S50: el sonido, justo cuando parpadea el texto del gol
+                                goalFlashSounds++;
+                                let away = false; try { away = !!scorer && scorer === teamNameOfSide('away'); } catch (e) {}
+                                playGoalSound(away);
+                            }
                         } else {
                             cleanLine = cardCase(exclaimCards(cleanLine));
                             setNarrationText(narrationDiv, cleanLine);
@@ -8625,6 +8634,11 @@
             const pauseButton = document.getElementById('pauseButton');
             if (pauseButton) pauseButton.textContent = 'Reanudar';
             showPeriodResume(label);
+            if (marker.kind !== 'shootout') {   // S50: parado entre partes, sin «Minuto 45+1» hasta que se reanude
+                const mEl = document.getElementById('minute');
+                mEl.dataset.brk = marker.kind === 'et' ? 'et' : (periodBreaks >= 2 ? 'etHalf' : 'half');
+                mEl.textContent = ' ';
+            }
             if (window.Campo && typeof Campo.isShown === 'function' && Campo.isShown()) {
                 Campo.showResume(label);
                 if (typeof Campo.refresh === 'function') Campo.refresh();
@@ -8675,6 +8689,8 @@
             pendingGoalRest = null;
             announcedStoppage = null;
             periodBreaks = 0;
+            goalFlashSounds = 0;   // S50
+            delete document.getElementById('minute').dataset.brk;   // S50
             prevHomeGoals = 0;
             prevAwayGoals = 0;
             lastNamedTeam = null;
@@ -9540,8 +9556,15 @@
         }
         function currentMinute() {
             const el = document.getElementById('minute');
-            if (!el) return null;
-            return minuteFromText(el.textContent, !!el.querySelector('#startButton'));
+            S.brk = null;
+            if (!el || el.querySelector('#startButton')) return null;
+            const v = minuteFromText(el.textContent, false);
+            if (v != null) return v;
+            // S50: parado entre partes (#minute vacío): todo lo de esa parte, añadido incluido (45+x -> 45.99)
+            const b = el.dataset.brk;
+            if (!b) return null;
+            S.brk = b;
+            return b === 'et' ? 90.99 : (b === 'etHalf' ? 105.99 : 45.99);
         }
         const RED_SVG = '<svg class="lv-red" viewBox="0 0 11 15" width="9" height="12" aria-hidden="true"><rect x="0.5" y="0.5" width="10" height="14" rx="1.8" fill="#e11d48" stroke="#7f1d1d"/></svg>';
         function evHtml(list) {
@@ -9555,6 +9578,7 @@
         function minLabel(cur) {
             if (cur == null) return 'Previa';
             if (cur === Infinity) return 'FIN';
+            if (S.brk) return S.brk === 'et' ? "90'" : 'DES';   // S50
             const b = Math.floor(cur), x = Math.round((cur - b) * 100);
             return x ? b + '+' + x + "'" : b + "'";
         }
@@ -9693,7 +9717,7 @@
         if (typeof document !== 'undefined') {
             if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
         }
-        window.NarrLive = { setGroups, setPreloaded, refresh, _core: { parseMatch, scoreAt, minuteFromText, parseCalendar, compInfo, computeTable, sortRows, sectionHasTeam } };
+        window.NarrLive = { setGroups, setPreloaded, refresh, competition: () => (S.pre && S.pre.group && S.pre.group.comp) || '', _core: { parseMatch, scoreAt, minuteFromText, parseCalendar, compInfo, computeTable, sortRows, sectionHasTeam } };
     })();
     </script>
     <script>
@@ -9703,22 +9727,44 @@
        los avances silenciosos (Retroceder, deslizador) ni en «Ir al final»; enfriamiento de 500 ms por tipo.
        Los sonidos propios subidos en Configuración (fondo, goles, rojas) siguen teniendo prioridad. */
     (function () {
+        // S50: varias variantes CC0 (dominio público, Freesound) por situación, sin repetir la misma dos veces seguidas.
+        // Los silbatos de inicio y final son siempre los mismos.
         const FILES = {
-            ambience: 'sounds/stadium_ambience.mp3', whistleStart: 'sounds/whistle_start.mp3', whistleEnd: 'sounds/whistle_end.mp3',
-            goal: 'sounds/goal_cheer.mp3', card: 'sounds/card_alert.mp3', ooh: 'sounds/crowd_ooh.mp3'
+            whistleStart: ['sounds/whistle_start.mp3'], whistleEnd: ['sounds/whistle_end.mp3'],
+            goal: ['sounds/goal_cheer_1.mp3', 'sounds/goal_cheer_2.mp3', 'sounds/goal_cheer_3.mp3', 'sounds/goal_cheer_4.mp3'],
+            card: ['sounds/card_alert_1.mp3', 'sounds/card_alert_2.mp3', 'sounds/card_alert_3.mp3'],
+            ooh: ['sounds/crowd_ooh_1.mp3', 'sounds/crowd_ooh_2.mp3', 'sounds/crowd_ooh_3.mp3']
         };
+        // Ambiente por perfil: 'sa' (Superliga de las Américas, Libertadores o local sudamericano) y 'eu' por defecto.
+        const AUDIO_PROFILES = {
+            eu: { ambience: ['sounds/ambience_eu_1.mp3', 'sounds/ambience_eu_2.mp3', 'sounds/ambience_eu_3.mp3'] },
+            sa: {
+                ambience: ['sounds/ambience_sa_1.mp3', 'sounds/ambience_sa_2.mp3'],
+                competitions: /superliga|libertadores|am[eé]ricas|sudamericana/i,
+                teams: /\b(boca|river plate|pe[ñn]arol|nacional|flamengo|palmeiras|corinthians|s[aã]o paulo|santos|gr[eê]mio|internacional|fluminense|botafogo|vasco|cruzeiro|atl[eé]tico mineiro|racing|independiente|san lorenzo|v[eé]lez|estudiantes|colo[- ]colo|universidad de chile|olimpia|cerro porte[ñn]o|millonarios|am[eé]rica de cali|atl[eé]tico nacional|ldu|liga de quito|barcelona sc|emelec|alianza lima|universitario|sporting cristal)\b/i
+            }
+        };
+        // Ambiente propio de un club (una línea por equipo local, con el nombre tal cual sale en el marcador):
+        //   'Peñarol': 'sounds/ambience_penarol.mp3',
+        const TEAM_CUSTOM_AMBIENCE = {};
+        const XF = 4;   // segundos de fundido cruzado entre pistas de ambiente
         const LS_KEY = 'narrAudio.v1';
         const COOLDOWN = 500;
         const st = { on: true, sfx: 0.8, amb: 0.35 };
         try { const s = JSON.parse(localStorage.getItem(LS_KEY) || '{}'); if (typeof s.on === 'boolean') st.on = s.on; if (s.sfx >= 0 && s.sfx <= 1) st.sfx = +s.sfx; if (s.amb >= 0 && s.amb <= 1) st.amb = +s.amb; } catch (e) {}
         const AC = window.AudioContext || window.webkitAudioContext;
         let ctx = null, master = null, sfxG = null, ambG = null, ambSrc = null, ambEl = null, decoding = null;
-        let ambWanted = false, held = 0, ended = false;
-        const raw = {}, buffers = {}, last = {};
-        const stats = { played: [], blocked: 0 };
+        let ambWanted = false, held = 0, ended = false, ambTimer = null, ambUrl = null, ambGen = 0;
+        const raw = {}, buffers = {}, last = {}, lastPick = {}, loading = {};
+        const stats = { played: [], blocked: 0, ambience: [] };
         function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(st)); } catch (e) {} }
-        // Descarga anticipada (sin AudioContext: se crea con el primer gesto del usuario, política de autoplay).
-        const fetched = Promise.all(Object.keys(FILES).map(k => fetch(FILES[k]).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(b => { raw[k] = b; }).catch(() => {})));
+        function fetchRaw(url) {
+            if (!loading[url]) loading[url] = fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(b => { raw[url] = b; }).catch(() => {});
+            return loading[url];
+        }
+        // Descarga anticipada de los efectos (los ambientes, solo cuando hacen falta).
+        const SFX_URLS = [].concat(...Object.values(FILES));
+        const fetched = Promise.all(SFX_URLS.map(fetchRaw));
         function ensureCtx() {
             if (ctx || !AC) return ctx;
             try {
@@ -9729,12 +9775,18 @@
             } catch (e) { ctx = null; }
             return ctx;
         }
+        function decodeUrl(url) {
+            if (buffers[url]) return Promise.resolve(buffers[url]);
+            if (!ensureCtx()) return Promise.resolve(null);
+            return fetchRaw(url).then(() => new Promise(res => {
+                if (!raw[url]) return res(null);
+                try { ctx.decodeAudioData(raw[url].slice(0), b => { buffers[url] = b; res(b); }, () => res(null)); } catch (e) { res(null); }
+            }));
+        }
         function decodeAll() {
             if (decoding) return decoding;
             if (!ensureCtx()) return (decoding = Promise.resolve());
-            decoding = fetched.then(() => Promise.all(Object.keys(raw).map(k => new Promise(res => {
-                try { ctx.decodeAudioData(raw[k].slice(0), b => { buffers[k] = b; res(); }, () => res()); } catch (e) { res(); }
-            }))));
+            decoding = fetched.then(() => Promise.all(SFX_URLS.map(decodeUrl)));
             return decoding;
         }
         function unlock() {
@@ -9746,8 +9798,16 @@
             try { if (typeof isSeekingNow === 'function' && isSeekingNow()) return true; } catch (e) {}
             return held > 0;
         }
-        function startBuf(kind, vol) {
-            const s = ctx.createBufferSource(); s.buffer = buffers[kind];
+        // Elección aleatoria sin repetir la última variante de ese tipo
+        function pick(list, key) {
+            if (!list || !list.length) return null;
+            if (list.length === 1) return list[0];
+            let i; do { i = Math.floor(Math.random() * list.length); } while (list[i] === lastPick[key]);
+            lastPick[key] = list[i];
+            return list[i];
+        }
+        function startBuf(url, vol) {
+            const s = ctx.createBufferSource(); s.buffer = buffers[url];
             const g = ctx.createGain(); g.gain.value = vol == null ? 1 : vol;
             s.connect(g); g.connect(sfxG); s.start();
         }
@@ -9755,7 +9815,7 @@
             if (!ctx || !ambSrc || !ambWanted) return;
             const t = ctx.currentTime;
             ambG.gain.cancelScheduledValues(t); ambG.gain.setValueAtTime(ambG.gain.value, t);
-            ambG.gain.linearRampToValueAtTime(st.amb * 0.3, t + 0.2);
+            ambG.gain.linearRampToValueAtTime(st.amb * 0.3, t + 0.15);
             ambG.gain.linearRampToValueAtTime(st.amb, t + secs);
         }
         function play(kind, vol) {
@@ -9763,35 +9823,66 @@
             const now = performance.now();
             if (last[kind] && now - last[kind] < COOLDOWN) { stats.blocked++; return false; }
             last[kind] = now;
-            stats.played.push(kind);
+            const url = pick(FILES[kind], kind);
+            if (!url) return false;
+            stats.played.push(kind + ':' + url.replace('sounds/', ''));
             if (ensureCtx()) {
                 unlock();
-                if (buffers[kind]) startBuf(kind, vol);
-                else decodeAll().then(() => { if (buffers[kind] && performance.now() - now < 2500 && st.on) startBuf(kind, vol); });
+                if (buffers[url]) startBuf(url, vol);
+                else decodeUrl(url).then(b => { if (b && performance.now() - now < 2500 && st.on) startBuf(url, vol); });
                 if (kind === 'goal') duck(4.5);
                 return true;
             }
-            try { const a = new Audio(FILES[kind]); a.volume = Math.max(0, Math.min(1, st.sfx * (vol == null ? 1 : vol))); a.play().catch(() => {}); } catch (e) {}
+            try { const a = new Audio(url); a.volume = Math.max(0, Math.min(1, st.sfx * (vol == null ? 1 : vol))); a.play().catch(() => {}); } catch (e) {}
             return true;
+        }
+        function profileName() {
+            let comp = '', home = '';
+            try { home = homeTeamName || ''; } catch (e) {}
+            try { comp = (window.NarrLive && NarrLive.competition && NarrLive.competition()) || ''; } catch (e) {}
+            const sa = AUDIO_PROFILES.sa;
+            return (sa.competitions.test(comp) || sa.teams.test(home)) ? 'sa' : 'eu';
+        }
+        function ambienceList() {
+            let home = ''; try { home = homeTeamName || ''; } catch (e) {}
+            if (home && TEAM_CUSTOM_AMBIENCE[home]) return [].concat(TEAM_CUSTOM_AMBIENCE[home]);
+            return AUDIO_PROFILES[profileName()].ambience;
+        }
+        // Pista de ambiente nueva con fundido cruzado; antes de acabar, programa la siguiente (otra distinta).
+        function ambNext(first) {
+            const gen = ambGen, url = pick(ambienceList(), 'ambience');
+            if (!url) return;
+            decodeUrl(url).then(b => {
+                if (gen !== ambGen || !ambWanted || !st.on || !b) return;
+                const t = ctx.currentTime, xf = first ? 0.05 : XF;
+                const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + xf); g.connect(ambG);
+                const s = ctx.createBufferSource(); s.buffer = b; s.loop = true; s.connect(g); s.start();
+                const old = ambSrc, oldUrl = ambUrl;
+                if (old) {
+                    try { old._g.gain.cancelScheduledValues(t); old._g.gain.setValueAtTime(old._g.gain.value, t); old._g.gain.linearRampToValueAtTime(0, t + xf); old.stop(t + xf + 0.1); } catch (e) {}
+                    setTimeout(() => { if (oldUrl !== ambUrl) delete buffers[oldUrl]; }, (xf + 0.5) * 1000);   // libera memoria
+                }
+                s._g = g; ambSrc = s; ambUrl = url; stats.ambience.push(url.replace('sounds/', ''));
+                if (ambTimer) clearTimeout(ambTimer);
+                ambTimer = setTimeout(() => { if (gen === ambGen && ambWanted) ambNext(false); }, Math.max(5, b.duration - XF - 1) * 1000);
+            });
         }
         function ambIn() {
             ambWanted = true;
             if (!st.on) return;
             if (ensureCtx()) {
                 unlock();
-                decodeAll().then(() => {
-                    if (!ambWanted || !st.on || !buffers.ambience) return;
-                    if (!ambSrc) { ambSrc = ctx.createBufferSource(); ambSrc.buffer = buffers.ambience; ambSrc.loop = true; ambSrc.connect(ambG); ambSrc.start(); }
-                    const t = ctx.currentTime;
-                    ambG.gain.cancelScheduledValues(t); ambG.gain.setValueAtTime(ambG.gain.value, t);
-                    ambG.gain.linearRampToValueAtTime(st.amb, t + 2.5);
-                });
+                if (!ambSrc) ambNext(true);
+                const t = ctx.currentTime;
+                ambG.gain.cancelScheduledValues(t); ambG.gain.setValueAtTime(ambG.gain.value, t);
+                ambG.gain.linearRampToValueAtTime(st.amb, t + 2.5);
                 return;
             }
-            try { if (!ambEl) { ambEl = new Audio(FILES.ambience); ambEl.loop = true; } ambEl.volume = st.amb; ambEl.play().catch(() => {}); } catch (e) {}
+            try { if (!ambEl) { ambEl = new Audio(pick(ambienceList(), 'ambience')); ambEl.loop = true; } ambEl.volume = st.amb; ambEl.play().catch(() => {}); } catch (e) {}
         }
         function ambOut(fast) {
-            ambWanted = false;
+            ambWanted = false; ambGen++;
+            if (ambTimer) { clearTimeout(ambTimer); ambTimer = null; }
             if (ctx && ambSrc) {
                 const t = ctx.currentTime, d = fast ? 0.15 : 1.5, s = ambSrc;
                 ambG.gain.cancelScheduledValues(t); ambG.gain.setValueAtTime(ambG.gain.value, t);
@@ -9799,7 +9890,7 @@
                 ambSrc = null;
                 try { s.stop(t + d + 0.05); } catch (e) {}
             }
-            if (ambEl) ambEl.pause();
+            if (ambEl) { ambEl.pause(); ambEl = null; }
         }
         function customBg() { try { return !!backgroundAudio; } catch (e) { return false; } }
         function liveMatch() { try { return simulationStarted && !matchFinished; } catch (e) { return false; } }
@@ -9809,7 +9900,7 @@
         const api = {
             get enabled() { return st.on; }, get held() { return held > 0; }, get ambiencePlaying() { return !!ambSrc || !!(ambEl && !ambEl.paused); },
             get state() { return ctx ? ctx.state : (AC ? 'none' : 'html5'); }, stats,
-            unlock, play,
+            unlock, play, profile: profileName, profiles: AUDIO_PROFILES, teamAmbience: TEAM_CUSTOM_AMBIENCE,
             kickoff(withAmbience) { ended = false; play('whistleStart'); if (withAmbience) ambIn(); },
             periodEnd() { if (silent()) return; play('whistleEnd'); ambOut(); },
             resumePeriod() { play('whistleStart'); },
