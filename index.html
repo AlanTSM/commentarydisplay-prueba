@@ -854,6 +854,9 @@
             filter: brightness(1.08);
             box-shadow: inset 0 1px 0 rgba(255,255,255,0.3), 0 5px 14px rgba(0,0,0,0.35);
         }
+        /* S48: botón de sonido (altavoz) */
+        #control-bar #soundToggle { padding: 8px 11px; min-width: 42px; display: inline-flex; align-items: center; justify-content: center; background: linear-gradient(180deg, #4b5563, #374151); }
+        #control-bar #soundToggle.muted { opacity: 0.72; background: linear-gradient(180deg, #6b7280, #4b5563); }
         #control-bar button:active:not(:disabled) {
             transform: translateY(1px);
             box-shadow: inset 0 2px 5px rgba(0,0,0,0.35);
@@ -3188,6 +3191,7 @@
                 <button id="resetButton" onclick="resetSimulation()">Reiniciar</button>
                 <button id="rewindButton" onclick="rewindFivePlays()" disabled>Retroceder 5 jugadas</button>
                 <button id="fastForwardButton" onclick="fastForwardToEnd()">Ir al final</button>
+                <button id="soundToggle" type="button" onclick="NarrAudio.toggle()" title="Desactivar sonido" aria-label="Desactivar sonido" aria-pressed="true"></button>
             </div>
             <div id="scoreboard"><div class="sb-reds home" id="sb-reds-home"></div><div class="sb-reds away" id="sb-reds-away"></div>
                 <div id="match-header"></div>
@@ -3561,6 +3565,16 @@
                 <label for="awayGoalVolume" style="font-size:12px;">Volumen goles visitantes</label>
                 <input type="range" id="awayGoalVolume" min="0" max="100" value="50" style="flex:1;" title="Controla el volumen del sonido de gol cuando marca el equipo visitante. 100% = mismo volumen que el gol local.">
                 <span id="awayGoalVolumeLabel" style="font-size:12px;">50%</span>
+            </div>
+            <div style="margin-bottom: 8px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <label for="narrSfxVolume" style="font-size:12px;">Volumen de efectos (silbato, gol, tarjetas)</label>
+                <input type="range" id="narrSfxVolume" min="0" max="100" value="80" style="flex:1;" title="Volumen de los efectos de sonido del Narrador.">
+                <span id="narrSfxVolumeLabel" style="font-size:12px;">80%</span>
+            </div>
+            <div style="margin-bottom: 8px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <label for="narrAmbVolume" style="font-size:12px;">Volumen del ambiente de estadio</label>
+                <input type="range" id="narrAmbVolume" min="0" max="100" value="35" style="flex:1;" title="Volumen del ambiente de fondo del estadio.">
+                <span id="narrAmbVolumeLabel" style="font-size:12px;">35%</span>
             </div>
             <div style="margin-bottom: 8px;">
                 <label style="font-size:12px;">Sonido de sustituciones (.mp3)</label>
@@ -5165,6 +5179,10 @@
                 
                 createAndAppendEventElement(event);
                 if (event.type === 'missedPen') addMissedPen(event);
+                if (window.NarrAudio && minute !== 999) {   // S48
+                    if (event.type === 'yellowCard' || (event.type === 'redCard' && !redCardAudio)) NarrAudio.card();
+                    else if (event.type === 'missedPen') NarrAudio.ooh();
+                }
                 if (event.type === 'yellowCard') {
                     // S46: la amarilla aparece en «Alineaciones» con el mismo retardo que la roja (al narrarse); al avanzar rápido, enseguida.
                     setTimeout(() => {
@@ -7517,6 +7535,9 @@
                 goalAudio.onended = () => {
                     if (backgroundAudio && simulationStarted && !matchFinished) backgroundAudio.play().catch(() => {});
                 };
+            } else if (window.NarrAudio && !isSeekingNow()) {   // S48: gol con el sonido por defecto
+                const [, awayNow] = newScore.split('-').map(Number);
+                NarrAudio.goal(awayNow > prevAwayGoals);
             }
         }
         
@@ -8278,7 +8299,7 @@
             const scoreStart = document.getElementById('score');
             if (scoreStart) { scoreStart.textContent = '0 - 0'; scoreStart.classList.remove('score-glow'); }
             if (window.Campo && typeof Campo.hideResume === 'function') Campo.hideResume();
-            if (!campoSeeking) playWhistleSound();
+            if (!campoSeeking) { if (window.NarrAudio) NarrAudio.kickoff(!backgroundAudio); else playWhistleSound(); }   // S48
             lineIndex = 0;
             isPaused = false;
             currentTeamColor = '';
@@ -8507,6 +8528,7 @@
                             displayEventInRealTime(999);
                         });
                         if (backgroundAudio) backgroundAudio.pause();
+                        if (window.NarrAudio) NarrAudio.matchEnd();   // S48
                         return;
                     }
                     
@@ -9672,6 +9694,208 @@
             if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
         }
         window.NarrLive = { setGroups, setPreloaded, refresh, _core: { parseMatch, scoreAt, minuteFromText, parseCalendar, compInfo, computeTable, sortRows, sectionHasTeam } };
+    })();
+    </script>
+    <script>
+    /* S48: efectos de sonido deportivos en directo (Web Audio API: AudioContext + fetch/decodeAudioData + GainNode,
+       con reserva en HTMLAudioElement). Sonidos CC0 de Freesound en sounds/ (fuentes en el informe del commit).
+       Ambiente de estadio en bucle con fundidos; efectos de silbato, gol, tarjeta y «oooh». Sin sonidos durante
+       los avances silenciosos (Retroceder, deslizador) ni en «Ir al final»; enfriamiento de 500 ms por tipo.
+       Los sonidos propios subidos en Configuración (fondo, goles, rojas) siguen teniendo prioridad. */
+    (function () {
+        const FILES = {
+            ambience: 'sounds/stadium_ambience.mp3', whistleStart: 'sounds/whistle_start.mp3', whistleEnd: 'sounds/whistle_end.mp3',
+            goal: 'sounds/goal_cheer.mp3', card: 'sounds/card_alert.mp3', ooh: 'sounds/crowd_ooh.mp3'
+        };
+        const LS_KEY = 'narrAudio.v1';
+        const COOLDOWN = 500;
+        const st = { on: true, sfx: 0.8, amb: 0.35 };
+        try { const s = JSON.parse(localStorage.getItem(LS_KEY) || '{}'); if (typeof s.on === 'boolean') st.on = s.on; if (s.sfx >= 0 && s.sfx <= 1) st.sfx = +s.sfx; if (s.amb >= 0 && s.amb <= 1) st.amb = +s.amb; } catch (e) {}
+        const AC = window.AudioContext || window.webkitAudioContext;
+        let ctx = null, master = null, sfxG = null, ambG = null, ambSrc = null, ambEl = null, decoding = null;
+        let ambWanted = false, held = 0, ended = false;
+        const raw = {}, buffers = {}, last = {};
+        const stats = { played: [], blocked: 0 };
+        function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(st)); } catch (e) {} }
+        // Descarga anticipada (sin AudioContext: se crea con el primer gesto del usuario, política de autoplay).
+        const fetched = Promise.all(Object.keys(FILES).map(k => fetch(FILES[k]).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(b => { raw[k] = b; }).catch(() => {})));
+        function ensureCtx() {
+            if (ctx || !AC) return ctx;
+            try {
+                ctx = new AC();
+                master = ctx.createGain(); master.gain.value = st.on ? 1 : 0; master.connect(ctx.destination);
+                sfxG = ctx.createGain(); sfxG.gain.value = st.sfx; sfxG.connect(master);
+                ambG = ctx.createGain(); ambG.gain.value = 0; ambG.connect(master);
+            } catch (e) { ctx = null; }
+            return ctx;
+        }
+        function decodeAll() {
+            if (decoding) return decoding;
+            if (!ensureCtx()) return (decoding = Promise.resolve());
+            decoding = fetched.then(() => Promise.all(Object.keys(raw).map(k => new Promise(res => {
+                try { ctx.decodeAudioData(raw[k].slice(0), b => { buffers[k] = b; res(); }, () => res()); } catch (e) { res(); }
+            }))));
+            return decoding;
+        }
+        function unlock() {
+            if (!ensureCtx()) return;
+            if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+            decodeAll();
+        }
+        function silent() {
+            try { if (typeof isSeekingNow === 'function' && isSeekingNow()) return true; } catch (e) {}
+            return held > 0;
+        }
+        function startBuf(kind, vol) {
+            const s = ctx.createBufferSource(); s.buffer = buffers[kind];
+            const g = ctx.createGain(); g.gain.value = vol == null ? 1 : vol;
+            s.connect(g); g.connect(sfxG); s.start();
+        }
+        function duck(secs) {   // el ambiente baja mientras suena el gol y vuelve poco a poco
+            if (!ctx || !ambSrc || !ambWanted) return;
+            const t = ctx.currentTime;
+            ambG.gain.cancelScheduledValues(t); ambG.gain.setValueAtTime(ambG.gain.value, t);
+            ambG.gain.linearRampToValueAtTime(st.amb * 0.3, t + 0.2);
+            ambG.gain.linearRampToValueAtTime(st.amb, t + secs);
+        }
+        function play(kind, vol) {
+            if (!st.on || silent()) { stats.blocked++; return false; }
+            const now = performance.now();
+            if (last[kind] && now - last[kind] < COOLDOWN) { stats.blocked++; return false; }
+            last[kind] = now;
+            stats.played.push(kind);
+            if (ensureCtx()) {
+                unlock();
+                if (buffers[kind]) startBuf(kind, vol);
+                else decodeAll().then(() => { if (buffers[kind] && performance.now() - now < 2500 && st.on) startBuf(kind, vol); });
+                if (kind === 'goal') duck(4.5);
+                return true;
+            }
+            try { const a = new Audio(FILES[kind]); a.volume = Math.max(0, Math.min(1, st.sfx * (vol == null ? 1 : vol))); a.play().catch(() => {}); } catch (e) {}
+            return true;
+        }
+        function ambIn() {
+            ambWanted = true;
+            if (!st.on) return;
+            if (ensureCtx()) {
+                unlock();
+                decodeAll().then(() => {
+                    if (!ambWanted || !st.on || !buffers.ambience) return;
+                    if (!ambSrc) { ambSrc = ctx.createBufferSource(); ambSrc.buffer = buffers.ambience; ambSrc.loop = true; ambSrc.connect(ambG); ambSrc.start(); }
+                    const t = ctx.currentTime;
+                    ambG.gain.cancelScheduledValues(t); ambG.gain.setValueAtTime(ambG.gain.value, t);
+                    ambG.gain.linearRampToValueAtTime(st.amb, t + 2.5);
+                });
+                return;
+            }
+            try { if (!ambEl) { ambEl = new Audio(FILES.ambience); ambEl.loop = true; } ambEl.volume = st.amb; ambEl.play().catch(() => {}); } catch (e) {}
+        }
+        function ambOut(fast) {
+            ambWanted = false;
+            if (ctx && ambSrc) {
+                const t = ctx.currentTime, d = fast ? 0.15 : 1.5, s = ambSrc;
+                ambG.gain.cancelScheduledValues(t); ambG.gain.setValueAtTime(ambG.gain.value, t);
+                ambG.gain.linearRampToValueAtTime(0, t + d);
+                ambSrc = null;
+                try { s.stop(t + d + 0.05); } catch (e) {}
+            }
+            if (ambEl) ambEl.pause();
+        }
+        function customBg() { try { return !!backgroundAudio; } catch (e) { return false; } }
+        function liveMatch() { try { return simulationStarted && !matchFinished; } catch (e) { return false; } }
+        // Frases de esms_real (t515) de palo, larguero, paradón o «¡qué cerca!» (no «palo largo/corto» ni «y entra»).
+        const OOH_RE = /(¡\s*al palo|al larguero|¡\s*larguero|revienta el larguero|rozó el larguero|se estrella en el larguero|rozando el poste|base del poste|en la madera|parad[óo]n|¡\s*qu[ée] cerca)/i;
+        let lastOohText = '';
+        const api = {
+            get enabled() { return st.on; }, get held() { return held > 0; }, get ambiencePlaying() { return !!ambSrc || !!(ambEl && !ambEl.paused); },
+            get state() { return ctx ? ctx.state : (AC ? 'none' : 'html5'); }, stats,
+            unlock, play,
+            kickoff(withAmbience) { ended = false; play('whistleStart'); if (withAmbience) ambIn(); },
+            periodEnd() { if (silent()) return; play('whistleEnd'); ambOut(); },
+            resumePeriod() { play('whistleStart'); },
+            matchEnd() { if (!ended) { ended = true; play('whistleEnd'); } ambOut(); },
+            goal(isAway) { let v = 1; try { if (isAway) v = Math.max(0.15, awayGoalVolume); } catch (e) {} return play('goal', v); },
+            card() { return play('card'); },
+            ooh() { return play('ooh'); },
+            onNarration(text) {
+                if (!text || text === lastOohText || silent()) return;
+                if (OOH_RE.test(text) && !/y entra/i.test(text)) { lastOohText = text; play('ooh'); }
+            },
+            ambienceIn: ambIn, ambienceOut: ambOut,
+            hold(on) { held = Math.max(0, held + (on ? 1 : -1)); },
+            setEnabled(on) {
+                st.on = !!on; save();
+                if (ctx) { const t = ctx.currentTime; master.gain.cancelScheduledValues(t); master.gain.setValueAtTime(master.gain.value, t); master.gain.linearRampToValueAtTime(st.on ? 1 : 0, t + 0.12); }
+                if (!st.on) { if (ambEl) ambEl.pause(); }
+                else { unlock(); if (liveMatch() && !customBg()) { let paused = false; try { paused = isPaused; } catch (e) {} if (!paused) ambIn(); } }
+                paintButton();
+            },
+            toggle() { api.setEnabled(!st.on); },
+            setVolume(which, v) {
+                v = Math.max(0, Math.min(1, +v)); if (which === 'amb') st.amb = v; else st.sfx = v; save();
+                if (ctx) { if (which === 'amb') { if (ambWanted) { const t = ctx.currentTime; ambG.gain.cancelScheduledValues(t); ambG.gain.setValueAtTime(v, t); } } else sfxG.gain.value = v; }
+                if (ambEl && which === 'amb') ambEl.volume = v;
+            }
+        };
+        const SPK_ON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>';
+        const SPK_OFF = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>';
+        function paintButton() {
+            const b = document.getElementById('soundToggle');
+            if (!b) return;
+            b.innerHTML = st.on ? SPK_ON : SPK_OFF;
+            b.title = st.on ? 'Desactivar sonido' : 'Activar sonido';
+            b.setAttribute('aria-label', b.title);
+            b.setAttribute('aria-pressed', st.on ? 'true' : 'false');
+            b.classList.toggle('muted', !st.on);
+        }
+        // Enganches sin tocar las funciones originales: Pausar/Reanudar, Reiniciar, Ir al final, descansos y narración.
+        function wrap(name, make) { const f = window[name]; if (typeof f === 'function') window[name] = make(f); }
+        wrap('togglePause', f => function () {
+            let was = false, brk = false;
+            try { was = isPaused; const w = document.getElementById('period-resume-wrap'); brk = !!(w && !w.hidden); } catch (e) {}
+            const r = f.apply(this, arguments);
+            let now = was; try { now = isPaused; } catch (e) {}
+            if (was && !now) { if (liveMatch()) { ended = false; if (brk) api.resumePeriod(); if (!customBg()) ambIn(); } }
+            else if (!was && now) ambOut();
+            return r;
+        });
+        wrap('resetSimulation', f => function () { ambOut(true); ended = false; return f.apply(this, arguments); });
+        wrap('fastForwardToEnd', f => function () {
+            api.hold(true);
+            try { return f.apply(this, arguments); }
+            finally { api.hold(false); let fin = false; try { fin = matchFinished; } catch (e) {} if (fin) { ended = true; ambOut(true); } }
+        });
+        wrap('handleSpecialEvents', f => function (line) {
+            const r = f.apply(this, arguments);
+            try {
+                const m = r && parseMarker(line);
+                if (m && /^(half|et|etHalf|shootout)$/.test(m.kind)) api.periodEnd();
+                else if (m && m.kind === 'final') api.matchEnd();
+            } catch (e) {}
+            return r;
+        });
+        wrap('paintNarration', f => function (div) {
+            const r = f.apply(this, arguments);
+            try { if (div && div.id === 'narration') api.onNarration(div.textContent); } catch (e) {}
+            return r;
+        });
+        function initUi() {
+            paintButton();
+            const bind = (id, which, lab) => {
+                const el = document.getElementById(id); const l = document.getElementById(lab);
+                if (!el) return;
+                el.value = Math.round((which === 'amb' ? st.amb : st.sfx) * 100); if (l) l.textContent = el.value + '%';
+                el.addEventListener('input', () => { api.setVolume(which, el.value / 100); if (l) l.textContent = el.value + '%'; });
+            };
+            bind('narrSfxVolume', 'sfx', 'narrSfxVolumeLabel');
+            bind('narrAmbVolume', 'amb', 'narrAmbVolumeLabel');
+            // Primer gesto del usuario en la página: se crea/reanuda el AudioContext y se decodifican los sonidos.
+            const first = () => { unlock(); document.removeEventListener('pointerdown', first, true); document.removeEventListener('keydown', first, true); };
+            document.addEventListener('pointerdown', first, true);
+            document.addEventListener('keydown', first, true);
+        }
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initUi); else initUi();
+        window.NarrAudio = api;
     })();
     </script>
     <div id="campo-root"></div>
