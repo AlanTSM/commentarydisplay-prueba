@@ -881,6 +881,19 @@
         #partidosDisponibles button { padding: 8px 12px; font-size: 12px; border-radius: 8px; border: 1px solid rgba(139,92,246,0.5); background: linear-gradient(135deg, #4c1d95, #6d28d9); color: #fff; cursor: pointer; }
         #partidosDisponibles button:hover { filter: brightness(1.15); }
         #partidosDisponibles button:disabled { opacity: .6; cursor: wait; }
+        /* S53: animación «Preparando partido…» mientras se carga/prepara un partido precargado (tarjeta centrada, igual en todos los temas) */
+        #preparingMatch { display: none; position: fixed; inset: 0; z-index: 9000; align-items: center; justify-content: center; background: rgba(0,0,0,0.35); pointer-events: none; }
+        #preparingMatch .prep-card { display: flex; align-items: center; gap: 12px; padding: 14px 22px; border-radius: 14px; background: rgba(28,24,48,0.94); border: 1px solid rgba(139,92,246,0.55); box-shadow: 0 8px 28px rgba(0,0,0,0.45); color: #fff; font-size: 14px; font-weight: 600; letter-spacing: .3px; }
+        #preparingMatch.on { display: flex; animation: prepFade .25s ease-out; }
+        #preparingMatch svg { width: 30px; height: 30px; flex: none; animation: prepSpin 1s linear infinite, prepBounce .7s ease-in-out infinite alternate; }
+        #preparingMatch .prep-dots span { animation: prepDot 1.2s infinite both; }
+        #preparingMatch .prep-dots span:nth-child(2) { animation-delay: .2s; }
+        #preparingMatch .prep-dots span:nth-child(3) { animation-delay: .4s; }
+        @keyframes prepSpin { to { transform: rotate(360deg); } }
+        @keyframes prepBounce { from { margin-top: -4px; } to { margin-top: 4px; } }
+        @keyframes prepDot { 0%, 80%, 100% { opacity: .15; } 40% { opacity: 1; } }
+        @keyframes prepFade { from { opacity: 0; } to { opacity: 1; } }
+        @media (prefers-reduced-motion: reduce) { #preparingMatch svg, #preparingMatch .prep-dots span { animation: none; } }
         .scorers-list { font-size: 11px; line-height: 1.35; opacity: 0.75; margin-top: 4px; font-style: italic; }
         .scorers-list div { animation: sbRedIn 0.5s ease-out; }
         .scorers-list .scorer-miss { color: #f8a5a5; }
@@ -3150,6 +3163,7 @@
 
         <div id="inputSection">
             <div id="partidosDisponibles" hidden></div>
+            <div id="preparingMatch" role="status" aria-live="polite"><div class="prep-card"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14.5" fill="#fff" stroke="#222" stroke-width="1.5"/><polygon points="16,10 21.7,14.1 19.5,20.8 12.5,20.8 10.3,14.1" fill="#222"/><path d="M16 10V3.2M21.7 14.1l6.2-2.1M19.5 20.8l3.9 5.3M12.5 20.8l-3.9 5.3M10.3 14.1L4.1 12" stroke="#222" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg><span>Preparando partido<span class="prep-dots"><span>.</span><span>.</span><span>.</span></span></span></div></div>
             <div id="instruction">
                 <span>Pega aquí tu partido</span>
                 <span id="pasteIcon" onclick="pasteFromClipboard()" title="Pegar del portapapeles" style="cursor: pointer; font-size: 18px;">📋</span>
@@ -5607,7 +5621,15 @@
                 const content = pre ? pre.textContent : text;
                 const lines = content.split('\n');
 
-                for (let i = 0; i < lines.length; i++) {
+                // S53: la fecha de actualización es la última línea no vacía de la página (dd/mm/aaaa), esté dentro o fuera del <pre>
+                const dateRe = /^\d{1,2}\/\d{1,2}\/\d{4}$/;
+                const lastLineOf = (t) => { const ls = String(t || '').split('\n').map(x => x.trim()).filter(Boolean); return ls.length ? ls[ls.length - 1] : ''; };
+                const lastLine = lastLineOf(doc.body ? doc.body.textContent : text);
+                const lastLinePre = lastLineOf(content);
+                if (dateRe.test(lastLine)) lastUpdateDate = lastLine;
+                else if (dateRe.test(lastLinePre)) lastUpdateDate = lastLinePre;
+
+                for (let i = 0; i < lines.length && !lastUpdateDate; i++) {
                     const trimmed = lines[i].trim();
                     if (trimmed.toLowerCase().includes('última actualización:')) {
                         const lower = trimmed.toLowerCase();
@@ -5623,7 +5645,7 @@
                 let teamsList = [];
                 while (i < lines.length && !lines[i].startsWith('Name')) {
                     const line = lines[i].trim();
-                    if (line && !line.toLowerCase().includes('última actualización')) {
+                    if (line && !line.toLowerCase().includes('última actualización') && !dateRe.test(line)) {
                         teamsList.push(line);
                     }
                     i++;
@@ -6359,7 +6381,7 @@
                 <div class="stats">
                     ${statsHTML}
                 </div>
-                <div class="update-date">Última actualización: 18/05/2026</div>
+                <div class="update-date">Última actualización: ${lastUpdateDate || '—'}</div>
             `;
 
             popup.style.display = 'block';
@@ -7796,9 +7818,11 @@
             });
             return groups.filter(x => x.items.length);
         }
+        function setPreparingMatch(on) { const el = document.getElementById('preparingMatch'); if (el) el.classList.toggle('on', !!on); }
         async function loadPartidoDisponible(it, btn) {
             try {
                 if (btn) btn.disabled = true;
+                setPreparingMatch(true);
                 const r = await fetch('partidos/' + encodeURIComponent(it.file) + '?v=' + Date.now(), { cache: 'no-store' });
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 textarea.value = await r.text();
@@ -7806,18 +7830,19 @@
                 validateAndParse();
             } catch (e) {
                 alert('No se pudo cargar el partido. Puedes pegarlo a mano.');
-            } finally { if (btn) btn.disabled = false; }
+            } finally { setPreparingMatch(false); if (btn) btn.disabled = false; }
         }
         async function initPartidosDisponibles() {
             const box = document.getElementById('partidosDisponibles');
             if (!box || !window.fetch) return;
+            if (new URLSearchParams(location.search).get('partido')) setPreparingMatch(true);   // S53: desde el iframe del foro, ya se ve «Preparando partido…» mientras llega el índice
             let groups = [];
             try {
                 const r = await fetch('partidos/indice.txt?v=' + Date.now(), { cache: 'no-store' });
-                if (!r.ok) return;
+                if (!r.ok) { setPreparingMatch(false); return; }
                 groups = parsePartidosIndex(await r.text());
-            } catch (e) { return; }
-            if (!groups.length) return;
+            } catch (e) { setPreparingMatch(false); return; }
+            if (!groups.length) { setPreparingMatch(false); return; }
             if (window.NarrLive) NarrLive.setGroups(groups);   // S47
             const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
             box.innerHTML = '<h3>Partidos disponibles</h3>' + groups.map((g, gi) =>
