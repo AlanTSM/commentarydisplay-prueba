@@ -37,7 +37,7 @@ Min. 1  :(ame) S. Naveda busca el pase al área y rebota en M. Arezo
 Min. 5  :(ame) A. Gutierrez toma el mando en tres cuartos 
           ...  Balón en profundidad para Y. Alberto 
           ...  M. Olivera se interpone y frena el peligro 
-Min. 8  :(pen) S. Muhlethaler corta con dureza a B. Rodriguez 
+Min. 8  :(peñ) S. Muhlethaler corta con dureza a B. Rodriguez 
           ...  (AMARILLA) Se la estaba buscando 
 Min. 11 :(ame) A. Forneris sube por su banda y combina con S. Naveda 
           ...  S. Naveda devuelve la pared a A. Forneris y sigue la jugada 
@@ -47,29 +47,29 @@ Min. 11 :(ame) A. Forneris sube por su banda y combina con S. Naveda
           ...  Y. Alberto se perfila tras un amago 
           ...  Y. Alberto prueba fortuna desde lejos 
           ...  Se le va el disparo varios metros desviado 
-Min. 11 :(pen) L. Fernandez regatea a su marca y avanza 
+Min. 11 :(peñ) L. Fernandez regatea a su marca y avanza 
           ...  R. Orquin cierra el camino con un tackle limpio 
 Min. 18 :(ame) Entrada de A. Gutierrez sobre W. Ditta 
           ...  Tiene suerte de no ser amonestado 
-Min. 19 :(pen) Balón al hueco para G. Togni... 
+Min. 19 :(peñ) Balón al hueco para G. Togni... 
           ...  El asistente levanta la bandera: G. Togni estaba en fuera de juego 
-Min. 19 :(pen) L. Fernandez carga el área con decisión 
+Min. 19 :(peñ) L. Fernandez carga el área con decisión 
           ...  L. Fernandez ajusta al palo corto ante L. Malagon 
           ...  ¡GOOOOOL! La colocó con precisión de cirujano 
           ...  La pone E. Gularte; remate de L. Fernandez 
           ...  L. Fernandez celebra el tanto junto a Alvaro207 en el área técnica 
           ...  Club América 0-1 Peñarol ... 
-Min. 19 :(pen) Alvaro207 da instrucciones desde la banda 
+Min. 19 :(peñ) Alvaro207 da instrucciones desde la banda 
 Min. 20 :(ame) Y. Alberto carga el área con decisión 
           ...  Y. Alberto dispara tras un regate corto 
           ...  Fuera. No pudo precisar el remate 
-Min. 20 :(pen) M. Arezo derriba a A. Forneris 
+Min. 20 :(peñ) M. Arezo derriba a A. Forneris 
           ...  Sí, (AMARILLA) 
-Min. 22 :(pen) Falta de M. Olivera sobre J. dos Santos 
+Min. 22 :(peñ) Falta de M. Olivera sobre J. dos Santos 
           ...  (AMARILLA) Se la estaba buscando 
 Min. 25 :(ame) Balón al hueco para Y. Alberto... 
           ...  El asistente levanta la bandera: Y. Alberto estaba en fuera de juego 
-Min. 25 :(pen) Cambio de táctica en Peñarol: N → E 
+Min. 25 :(peñ) Cambio de táctica en Peñarol: N → E 
 Min. 26 :(ame) B. Rodriguez arranca en carrera hacia la frontal 
           ...  W. Ditta se interpone y frena el peligro 
 Min. 29 :(ame) Saque de esquina 
@@ -77,21 +77,21 @@ Min. 29 :(ame) Saque de esquina
           ...  Centro cerrado al primer palo 
           ...  A. Forneris peina el balón hacia la portería 
           ...  S. Britos atrapa el cabezazo bajo palos 
-Min. 30 :(pen) E. Gularte conduce con pausa antes de filtrar 
+Min. 30 :(peñ) E. Gularte conduce con pausa antes de filtrar 
           ...  Desmarque de ruptura: M. Arezo pide y recibe 
           ...  M. Arezo define a un toque 
           ...  Fuera. No pudo precisar el remate 
-Min. 32 :(pen) W. Ditta rompe la primera línea de presión con un pase vertical a E. Remedi 
+Min. 32 :(peñ) W. Ditta rompe la primera línea de presión con un pase vertical a E. Remedi 
           ...  E. Remedi recibe a la espalda de B. Rodriguez y encara la medular 
           ...  El pase de E. Remedi lo toca J. dos Santos y el rechace le cae a N. Herrera 
           ...  N. Herrera se inventa un espacio en la frontal 
           ...  D. Espinoza lee la jugada y se lleva el balón 
-Min. 40 :(pen) Cambio de táctica en Peñarol: E → C 
+Min. 40 :(peñ) Cambio de táctica en Peñarol: E → C 
 Min. 43 :(ame) B. Rodriguez acelera tras un control orientado 
           ...  B. Rodriguez busca puerta con la zurda 
           ...  El balón se pierde por encima del larguero 
 Min. 45 :(REF) 1 minuto de tiempo añadido, anuncia la megafonía del estadio 
-Min. 45+1:(pen) Falta de N. Herrera sobre B. Rodriguez 
+Min. 45+1:(peñ) Falta de N. Herrera sobre B. Rodriguez 
           ...  Se lleva una (AMARILLA) 
 
 *************  MEDIA PARTE  ****************
@@ -116,10 +116,10 @@ Min. 53 :(ame) El balón se marcha a córner
           ...  Córner corto para asociarse 
           ...  M. Olivera frena a S. Naveda fuera del área en la segunda jugada 
           ...  Tiene suerte de no ser amonestado 
-Min. 59 :(pen) Balón al hueco para G. Togni... 
+Min. 59 :(peñ) Balón al hueco para G. Togni... 
           ...  El asistente levanta la bandera: G. Togni estaba en fuera de juego 
-Min. 60 :(pen) Cambio de táctica en Peñarol: C → A 
-Min. 60 :(pen) M. Olivera llega tarde y corta a S. Naveda 
+Min. 60 :(peñ) Cambio de táctica en Peñarol: C → A 
+Min. 60 :(peñ) M. Olivera llega tarde y corta a S. Naveda 
           ...  No hay tarjeta 
 Min. 61 :(ame) A. Gutierrez se asocia en corto y libera el esférico 
           ...  A. Gutierrez deja solo a I. Violante con un toque magistral 
@@ -133,31 +133,31 @@ Min. 66 :(ame) A. Forneris arranca la transición ofensiva
           ...  Pared con Y. Alberto, que se planta en el área 
           ...  Y. Alberto busca puerta con la zurda 
           ...  Se va alto, lejos de la portería 
-Min. 67 :(pen) L. Fernandez arranca antes de tiempo y se queda adelantado 
+Min. 67 :(peñ) L. Fernandez arranca antes de tiempo y se queda adelantado 
           ...  Fuera de juego señalado por la bandera del asistente. Libre indirecto 
 Min. 68 :(ame) Entrada de R. Orquin sobre M. Olivera 
           ...  Sí, (AMARILLA) 
-Min. 70 :(pen) Movimiento en el banquillo de Peñarol: sale G. Togni (FW), entra L. Umpierrez (AM) 
-Min. 75 :(pen) M. Lemos (DF) sustituye a L. Fernandez (AM) 
-Min. 75 :(pen) Entra B. Alvarez (FW) por M. Arezo 
+Min. 70 :(peñ) Movimiento en el banquillo de Peñarol: sale G. Togni (FW), entra L. Umpierrez (AM) 
+Min. 75 :(peñ) M. Lemos (DF) sustituye a L. Fernandez (AM) 
+Min. 75 :(peñ) Entra B. Alvarez (FW) por M. Arezo 
 Min. 78 :(ame) Y. Alberto arranca antes de tiempo y se queda adelantado 
           ...  Fuera de juego señalado por la bandera del asistente. Libre indirecto 
-Min. 78 :(pen) E. Remedi gana la espalda de la defensa 
+Min. 78 :(peñ) E. Remedi gana la espalda de la defensa 
           ...  E. Remedi remata sin oposición 
           ...  Golpea las vallas publicitarias 
-Min. 80 :(pen) E. Remedi mueve el balón con criterio 
+Min. 80 :(peñ) E. Remedi mueve el balón con criterio 
           ...  E. Remedi deja solo a W. Ditta con un toque magistral 
           ...  W. Ditta intenta la vaselina ante la salida de L. Malagon 
           ...  L. Malagon se estira hacia atrás y la manda a córner 
 Min. 85 :(ame) Cambio en Club América: sale A. Gutierrez (MF), entra M. Miljevic (MF) 
-Min. 88 :(pen) S. Muhlethaler acelera tras un control orientado 
+Min. 88 :(peñ) S. Muhlethaler acelera tras un control orientado 
           ...  S. Muhlethaler remata al primer palo 
           ...  Fuera. No pudo precisar el remate 
 Min. 89 :(ame) veldrane7 señala cambios tácticos con la mano 
 Min. 90 :(REF) Con tantos cambios, el cuarto árbitro indica 4 minutos de añadido 
-Min. 90+1:(pen) Entrada de E. Remedi sobre I. Violante 
+Min. 90+1:(peñ) Entrada de E. Remedi sobre I. Violante 
           ...  Sí, (AMARILLA) 
-Min. 90+3:(pen) B. Alvarez busca el desmarque a la espalda de la defensa... 
+Min. 90+3:(peñ) B. Alvarez busca el desmarque a la espalda de la defensa... 
           ...  ¡Bandera arriba del asistente! Fuera de juego de B. Alvarez 
 Min. 90+4:(ame) A. Forneris levanta la cabeza y elige el pase 
           ...  A. Forneris deja solo a I. Violante con un toque magistral 
