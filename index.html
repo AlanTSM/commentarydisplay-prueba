@@ -9898,6 +9898,208 @@
         window.NarrAudio = api;
     })();
     </script>
+    <script>
+    /* S49: pop-ups flotantes arrastrables para las pestañas inferiores. Cada pestaña lleva un iconito (esquina superior izquierda)
+       que abre una versión compacta de su contenido en un pop-up que se arrastra desde la barra de título (Pointer Events),
+       se actualiza en directo (MutationObserver sobre #minute y #timeline) y comparte la regla «un solo pop-up flotante a la vez»
+       con «Otros marcadores» (S47). Sin estado propio del partido: todo se lee de las variables y del DOM del Narrador. */
+    (function () {
+        'use strict';
+        const TABS = { 'lineups-tab': 'Alineaciones', 'stats-tab': 'Estadísticas', 'highlights-tab': 'Eventos', 'ratings-tab': 'Puntuaciones', 'experience-tab': 'Pts. Exp.', 'momentum-tab': 'Momentum' };
+        const S = { tab: null, busy: false, lastKey: '', moved: false, evCount: -1 };
+        const g = (fn, dflt) => { try { const v = fn(); return v === undefined ? dflt : v; } catch (e) { return dflt; } };
+        const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        const fmt = n => g(() => formatPlayerName(n), n);
+        const $ = id => document.getElementById(id);
+        const POP_SVG = '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><rect x="1" y="3.5" width="7.5" height="7.5" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 1h5v5M11 1 5.6 6.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        function msgOrNull(msgId, contentId) {
+            const m = $(msgId), c = $(contentId);
+            const shown = c && c.style.display !== 'none' && getComputedStyle(c).display !== 'none' && c.textContent.trim();
+            return shown ? null : '<div class="tp-empty">' + esc(m ? m.textContent : 'No disponible') + '</div>';
+        }
+        function cleanClone(el) {
+            const c = el.cloneNode(true);
+            c.removeAttribute('id'); c.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
+            c.querySelectorAll('[onclick],[onchange]').forEach(n => { n.removeAttribute('onclick'); n.removeAttribute('onchange'); });
+            return c;
+        }
+        function lineupsHtml() {
+            const hs = g(() => currentHomeStarters, []), as = g(() => currentAwayStarters, []);
+            if (!hs.length || !as.length) return '<div class="tp-empty">Las alineaciones aparecerán al cargar un partido</div>';
+            const reds = g(() => redCardedPlayers, new Set()), sin = g(() => subbedInPlayers, new Set()), sout = g(() => subbedOutPlayers, new Set());
+            const icons = n => g(() => lineupInlineIcons(n), '') + (reds.has(n) ? '<span class="tp-red" title="Tarjeta roja"></span>' : '');
+            const row = (p, sub) => {
+                const cls = sout.has(p.name) ? ' tp-out' : (sin.has(p.name) ? ' tp-in' : '');
+                const mark = sout.has(p.name) ? '<span class="tp-arr tp-down" title="Sustituido">▼</span>' : (sin.has(p.name) ? '<span class="tp-arr tp-up" title="Entra al campo">▲</span>' : '');
+                return '<li class="' + cls.trim() + '"><span class="tp-pos">' + esc(sub ? 'SUP' : p.position) + '</span><span class="tp-nm">' + esc(fmt(p.name)) + '</span>' + mark + icons(p.name) + '</li>';
+            };
+            const team = (name, tac, st, su) => '<div class="tp-team"><div class="tp-th">' + esc(name) + (tac ? ' <small>' + esc(tac) + '</small>' : '') + '</div><ul>' + st.map(p => row(p, false)).join('') + '</ul>' +
+                (su.length ? '<div class="tp-sub">Suplentes</div><ul>' + su.map(p => row(p, true)).join('') + '</ul>' : '') + '</div>';
+            return '<div class="tp-2col">' + team(g(() => homeTeamName, 'Local'), g(() => homeTactic, ''), hs, g(() => currentHomeSubs, [])) +
+                team(g(() => awayTeamName, 'Visitante'), g(() => awayTactic, ''), as, g(() => currentAwaySubs, [])) + '</div>';
+        }
+        function eventsHtml() {
+            const evs = Array.from(document.querySelectorAll('#timeline .timeline-event')).reverse();   // el Narrador inserta arriba: invertimos a orden cronológico
+            if (!evs.length) return '<div class="tp-empty">Los eventos aparecerán aquí durante el partido</div>';
+            return '<ul class="tp-evs">' + evs.map(ev => {
+                const q = s => { const n = ev.querySelector(s); return n ? n.textContent.trim() : ''; };
+                const img = ev.querySelector('.event-type img');
+                const pl = Array.from(ev.querySelectorAll('.event-player')).map(n => n.textContent.trim());
+                const who = pl.length > 1 ? esc(pl[0]) + ' <span class="tp-muted">por ' + esc(pl[1]) + '</span>' : esc(pl[0] || '');
+                return '<li class="' + (ev.classList.contains('right') ? 'tp-a' : 'tp-h') + '"><span class="tp-min">' + esc(q('.event-minute')) + '</span>' +
+                    (img ? '<img src="' + esc(img.getAttribute('src')) + '" alt="" title="' + esc(q('.event-type span')) + '">' : '') +
+                    '<span class="tp-ev"><b>' + esc(q('.event-type span')) + '</b> · ' + who + ' <span class="tp-muted">(' + esc(q('.event-team')) + ')</span></span></li>';
+            }).join('') + '</ul>';
+        }
+        function ensure(fnName, ok) { if (ok) { try { if (typeof window[fnName] === 'function') window[fnName](); } catch (e) {} } }
+        function statsHtml() {
+            ensure('displayMatchStats', g(() => matchFinished && matchStats, false));
+            const m = msgOrNull('stats-message', 'stats-content'); if (m) return m;
+            const t = $('statsTable'); return t ? '<div class="tp-stats">' + cleanClone(t).outerHTML + '</div>' : '';
+        }
+        function ratingsHtml() {
+            ensure('displayPlayerRatings', g(() => matchFinished && playerStats, false));
+            const m = msgOrNull('ratings-message', 'ratings-content'); if (m) return m;
+            return '<div class="tp-rat">' + cleanClone($('ratings-content')).innerHTML + '</div>';
+        }
+        function expHtml() {
+            ensure('displayExperiencePoints', g(() => matchFinished && playerStats, false));
+            const m = msgOrNull('experience-message', 'experience-content'); if (m) return m;
+            return '<div class="tp-exp">' + cleanClone($('experience-content')).innerHTML + '</div>';
+        }
+        function momentumHtml() {
+            ensure('renderMomentum', true);
+            const svg = $('momentum-chart'); if (!svg) return '';
+            const h = $('momentum-home-label'), a = $('momentum-away-label');
+            const c = cleanClone(svg); c.setAttribute('class', 'tp-mom'); c.removeAttribute('aria-label');
+            return '<div class="tp-momh"><span style="color:' + esc(h ? h.style.color : '') + '">' + esc(h ? h.textContent : '') + '</span><span style="color:' + esc(a ? a.style.color : '') + '">' + esc(a ? a.textContent : '') + '</span></div>' + c.outerHTML;
+        }
+        const BUILD = { 'lineups-tab': lineupsHtml, 'stats-tab': statsHtml, 'highlights-tab': eventsHtml, 'ratings-tab': ratingsHtml, 'experience-tab': expHtml, 'momentum-tab': momentumHtml };
+        let obs = null;
+        function render(force) {
+            const pop = $('tp-popup'); if (!pop || !S.tab || S.busy) return;
+            const minute = g(() => $('minute').textContent, '');
+            const nev = document.querySelectorAll('#timeline .timeline-event').length;
+            const key = [S.tab, minute, nev, g(() => matchFinished, false), g(() => currentHomeStarters.length, 0), g(() => subbedInPlayers.size + redCardedPlayers.size, 0)].join('|');
+            if (!force && key === S.lastKey) return;
+            S.lastKey = key; S.busy = true;
+            try {
+                const body = pop.querySelector('.tp-body');
+                const atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 4;
+                const top = body.scrollTop;
+                body.innerHTML = BUILD[S.tab]();
+                body.scrollTop = (S.tab === 'highlights-tab' && (atEnd || nev !== S.evCount)) ? body.scrollHeight : top;   // Eventos: seguir el último
+                S.evCount = nev;
+            } catch (e) { console.error('[S49]', e); }
+            if (obs) obs.takeRecords();   // descarta las mutaciones que provocamos nosotros al refrescar
+            S.busy = false;
+        }
+        function place(p) {
+            const w = p.offsetWidth || 350, h = p.offsetHeight || 300, W = window.innerWidth, H = window.innerHeight;
+            const cont = document.querySelector('.container'), sb = $('scoreboard');
+            const cr = cont ? cont.getBoundingClientRect() : null, sr = sb ? sb.getBoundingClientRect() : { bottom: 60, top: 0 };
+            let x, y;
+            if (cr && W - cr.right >= w + 16) { x = cr.right + 8; y = Math.max(8, sr.top); }               // hueco libre a la derecha del Narrador
+            else if (cr && cr.left >= w + 16) { x = cr.left - w - 8; y = Math.max(8, sr.top); }           // o a la izquierda
+            else {   // si no hay hueco lateral: alineado a la derecha, justo debajo de la barra de pestañas (nunca encima del marcador)
+                const tb = document.querySelector('.tabs'), tr = tb ? tb.getBoundingClientRect() : { bottom: sr.bottom };
+                x = (cr ? cr.right : W) - w - 10; y = Math.max(8, sr.bottom + 8, tr.bottom + 6);
+                if (y + Math.min(h, 220) > H) y = Math.max(8, H - Math.min(h, H * 0.6) - 10);
+            }
+            p.style.left = x + 'px'; p.style.top = y + 'px';
+        }
+        function clamp(p) {
+            const w = p.offsetWidth, h = p.offsetHeight;
+            let x = parseFloat(p.style.left) || 0, y = parseFloat(p.style.top) || 0;
+            x = Math.max(0, Math.min(window.innerWidth - w, x)); y = Math.max(0, Math.min(window.innerHeight - Math.min(h, 44), y));
+            p.style.left = x + 'px'; p.style.top = y + 'px';
+        }
+        function closeLive() { const lp = $('lv-popup'); if (lp && !lp.hidden) { const x = lp.querySelector('.lv-x'); if (x) x.click(); else lp.hidden = true; } }
+        function close() {
+            S.tab = null; const p = $('tp-popup'); if (p) p.hidden = true;
+            document.querySelectorAll('.tp-pop-ic.on').forEach(i => i.classList.remove('on'));
+        }
+        function open(tabId) {
+            const p = $('tp-popup'); if (!p || !BUILD[tabId]) return;
+            if (S.tab === tabId) { close(); return; }                 // mismo icono = toggle
+            closeLive();                                              // un solo pop-up flotante a la vez
+            S.tab = tabId; S.evCount = -1; p.hidden = false;
+            p.querySelector('.tp-title').textContent = TABS[tabId];
+            document.querySelectorAll('.tp-pop-ic').forEach(i => i.classList.toggle('on', i.dataset.tab === tabId));
+            render(true);
+            if (!S.moved) place(p);
+            clamp(p);
+        }
+        const CSS = [
+            '.tabs .tab{position:relative}',
+            '.tp-pop-ic{position:absolute;top:2px;left:3px;width:15px;height:15px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;color:inherit;opacity:.55;cursor:pointer;line-height:0}',
+            '.tp-pop-ic:hover,.tp-pop-ic:focus-visible,.tp-pop-ic.on{opacity:1;background:rgba(255,255,255,.16);outline:none}',
+            '#tp-popup{position:fixed;z-index:9000;width:min(350px,calc(100vw - 16px));max-height:min(65vh,520px);display:flex;flex-direction:column;background:linear-gradient(180deg,#2a2a3e 0%,#1e1e30 100%);border:2px solid #533d7d;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.55);color:#e5e7eb;font-size:12px}',
+            '#tp-popup[hidden]{display:none}',
+            '#tp-popup .tp-head{display:flex;align-items:center;gap:6px;padding:7px 10px;cursor:move;touch-action:none;user-select:none;background:rgba(83,61,125,.45);border-radius:8px 8px 0 0;font-weight:700;color:#c4b5fd;letter-spacing:.5px;text-transform:uppercase;font-size:12px}',
+            '#tp-popup .tp-title{flex:1}#tp-popup .tp-x{background:none;border:0;color:#e5e7eb;font-size:18px;line-height:1;cursor:pointer;padding:0 2px}',
+            '#tp-popup .tp-body{overflow:auto;padding:8px;border-top:1px solid rgba(139,92,246,.35)}',
+            '#tp-popup .tp-empty{text-align:center;color:#b8b8d1;padding:10px 4px;font-size:11.5px}#tp-popup .tp-muted{opacity:.7;font-weight:400}',
+            '#tp-popup img{max-height:13px;width:auto;vertical-align:-2px}',
+            '#tp-popup .tp-2col{display:grid;grid-template-columns:1fr 1fr;gap:8px}#tp-popup .tp-th{font-weight:800;font-size:11.5px;margin-bottom:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#tp-popup .tp-th small{font-weight:400;opacity:.7}',
+            '#tp-popup .tp-team ul{list-style:none;margin:0;padding:0}#tp-popup .tp-team li{display:flex;align-items:center;gap:3px;padding:1px 0;font-size:11px;white-space:nowrap}',
+            '#tp-popup .tp-nm{overflow:hidden;text-overflow:ellipsis;min-width:0}#tp-popup .tp-pos{flex:none;width:24px;font-size:9px;font-weight:700;text-align:center;border-radius:3px;background:rgba(139,92,246,.3)}',
+            '#tp-popup li.tp-out .tp-nm{opacity:.55;text-decoration:line-through}#tp-popup .tp-arr{font-size:9px}#tp-popup .tp-up{color:#4ade80}#tp-popup .tp-down{color:#f87171}',
+            '#tp-popup .tp-red{display:inline-block;width:7px;height:10px;border-radius:1px;background:#dc2626;flex:none}',
+            '#tp-popup .tp-sub{margin:5px 0 2px;font-size:10px;text-transform:uppercase;opacity:.7}',
+            '#tp-popup .tp-evs{list-style:none;margin:0;padding:0}#tp-popup .tp-evs li{display:flex;align-items:center;gap:6px;padding:4px 2px;border-bottom:1px solid rgba(255,255,255,.07);font-size:11px}',
+            '#tp-popup .tp-evs li.tp-a{flex-direction:row-reverse;text-align:right}#tp-popup .tp-min{flex:none;min-width:34px;font-weight:800;color:#fbbf24}#tp-popup .tp-ev{flex:1;min-width:0}',
+            '#tp-popup table{width:100%;border-collapse:collapse;font-size:11px}#tp-popup th,#tp-popup td{padding:3px 4px;border-bottom:1px solid rgba(255,255,255,.07);text-align:center}#tp-popup td:first-child,#tp-popup th:first-child{text-align:left}',
+            '#tp-popup .tp-stats div{max-width:100%}',
+            '#tp-popup .tp-rat .ratings-team,#tp-popup .tp-exp .experience-team{width:auto!important;float:none!important;margin:0 0 8px!important;padding:0!important}',
+            '#tp-popup .tp-rat h3,#tp-popup .tp-exp h3{font-size:12px;margin:2px 0 4px}#tp-popup .tp-rat ul{list-style:none;margin:0;padding:0}#tp-popup .tp-rat li{padding:2px 0!important;font-size:11px!important;margin:0!important}',
+            '#tp-popup .tp-momh{display:flex;justify-content:space-between;font-weight:800;font-size:11px;margin-bottom:3px}#tp-popup svg.tp-mom{display:block;width:100%;height:120px}',
+            'body.theme-simple #tp-popup{background:#fff;color:#1f2937;border-color:#a78bfa}body.theme-simple #tp-popup .tp-head{background:#ede9fe;color:#4c1d95}body.theme-simple #tp-popup .tp-x{color:#1f2937}body.theme-simple #tp-popup .tp-empty{color:#6b7280}body.theme-simple #tp-popup th,body.theme-simple #tp-popup td,body.theme-simple #tp-popup .tp-evs li{border-color:#e5e7eb}body.theme-simple #tp-popup .tp-min{color:#b45309}',
+            'body.theme-copa-tsm #tp-popup{background:linear-gradient(180deg,#2a0a14 0%,#14040a 100%);border-color:#7f1d3a}body.theme-copa-tsm #tp-popup .tp-head{background:rgba(127,29,58,.5);color:#fbcfe8}body.theme-copa-tsm #tp-popup .tp-pos{background:rgba(127,29,58,.55)}'
+        ].join('\n');
+        function init() {
+            const tabs = document.querySelectorAll('.tabs .tab'); if (!tabs.length || $('tp-popup')) return;
+            const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
+            tabs.forEach(t => {
+                const m = (t.getAttribute('onclick') || '').match(/'([\w-]+)'/); if (!m || !BUILD[m[1]]) return;
+                const ic = document.createElement('span');
+                ic.className = 'tp-pop-ic'; ic.dataset.tab = m[1]; ic.innerHTML = POP_SVG;
+                ic.title = 'Abrir «' + TABS[m[1]] + '» en ventana flotante'; ic.setAttribute('role', 'button'); ic.tabIndex = 0;
+                ic.setAttribute('aria-label', ic.title);
+                ic.addEventListener('click', e => { e.stopPropagation(); e.preventDefault(); open(m[1]); });
+                ic.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.preventDefault(); open(m[1]); } });
+                t.insertBefore(ic, t.firstChild);
+            });
+            const pop = document.createElement('div');
+            pop.id = 'tp-popup'; pop.hidden = true; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Pestaña en ventana flotante');
+            pop.innerHTML = '<div class="tp-head">' + POP_SVG.replace('<svg ', '<svg style="flex:none" ') + '<span class="tp-title"></span><button type="button" class="tp-x" title="Cerrar" aria-label="Cerrar">×</button></div><div class="tp-body"></div>';
+            document.body.appendChild(pop);
+            pop.querySelector('.tp-x').addEventListener('click', close);
+            const head = pop.querySelector('.tp-head'); let drag = null;
+            head.addEventListener('pointerdown', e => {
+                if (e.target.closest('.tp-x')) return;
+                drag = { dx: e.clientX - (parseFloat(pop.style.left) || 0), dy: e.clientY - (parseFloat(pop.style.top) || 0), id: e.pointerId };
+                try { head.setPointerCapture(e.pointerId); } catch (x) {}
+                e.preventDefault();
+            });
+            head.addEventListener('pointermove', e => { if (!drag || e.pointerId !== drag.id) return; S.moved = true; pop.style.left = (e.clientX - drag.dx) + 'px'; pop.style.top = (e.clientY - drag.dy) + 'px'; clamp(pop); });
+            const end = e => { if (drag && e.pointerId === drag.id) { drag = null; try { head.releasePointerCapture(e.pointerId); } catch (x) {} } };
+            head.addEventListener('pointerup', end); head.addEventListener('pointercancel', end);
+            window.addEventListener('resize', () => { if (S.tab) clamp(pop); });
+            // «Otros marcadores» (S47): si se abre, cerramos el pop-up de pestaña (fase de captura, antes de que S47 lo abra).
+            document.addEventListener('click', e => { if (S.tab && e.target.closest && e.target.closest('#lv-btn')) close(); }, true);
+            if (window.MutationObserver) {
+                obs = new MutationObserver(() => { if (S.tab) render(false); });
+                const mn = $('minute'), tl = $('timeline');
+                if (mn) obs.observe(mn, { childList: true, characterData: true, subtree: true });
+                if (tl) obs.observe(tl, { childList: true });
+            }
+            const ta = $('input'); if (ta) ta.addEventListener('input', () => { if (S.tab) render(true); });
+        }
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+        window.NarrTabPop = { open, close, isOpen: () => S.tab };
+    })();
+    </script>
     <div id="campo-root"></div>
     <script src="campo.js"></script>
 
