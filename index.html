@@ -7172,7 +7172,7 @@
                 subAudio.onended = () => {
                     if (backgroundAudio && simulationStarted && !matchFinished) backgroundAudio.play().catch(() => {});
                 };
-            }
+            } else if (window.NarrAudio && !isSeekingNow()) NarrAudio.sub();   // S51: megafonía de estadio
             const eventId = `substitution-${subName}-${starterName}-${minute}-${team}`;
             if (!displayedEvents.has(eventId)) {
                 displayedEvents.add(eventId);
@@ -9733,7 +9733,10 @@
             whistleStart: ['sounds/whistle_start.mp3'], whistleEnd: ['sounds/whistle_end.mp3'],
             goal: ['sounds/goal_cheer_1.mp3', 'sounds/goal_cheer_2.mp3', 'sounds/goal_cheer_3.mp3', 'sounds/goal_cheer_4.mp3'],
             card: ['sounds/card_alert_1.mp3', 'sounds/card_alert_2.mp3', 'sounds/card_alert_3.mp3'],
-            ooh: ['sounds/crowd_ooh_1.mp3', 'sounds/crowd_ooh_2.mp3', 'sounds/crowd_ooh_3.mp3']
+            ooh: ['sounds/crowd_ooh_1.mp3', 'sounds/crowd_ooh_2.mp3', 'sounds/crowd_ooh_3.mp3', 'sounds/crowd_ooh_4.mp3'],
+            // S51: megafonía de estadio ininteligible (cambios) y golpe metálico de balón al palo/larguero (CC0)
+            sub: ['sounds/sub_pa_1.mp3', 'sounds/sub_pa_2.mp3'],
+            post: ['sounds/post_hit_1.mp3', 'sounds/post_hit_2.mp3']
         };
         // Ambiente por perfil: 'sa' (Superliga de las Américas, Libertadores o local sudamericano) y 'eu' por defecto.
         const AUDIO_PROFILES = {
@@ -9750,6 +9753,7 @@
         const XF = 4;   // segundos de fundido cruzado entre pistas de ambiente
         const LS_KEY = 'narrAudio.v1';
         const COOLDOWN = 500;
+        const KIND_COOLDOWN = { sub: 3000 };   // S51: un doble cambio en el mismo minuto no pisa dos megafonías
         const st = { on: true, sfx: 0.8, amb: 0.35 };
         try { const s = JSON.parse(localStorage.getItem(LS_KEY) || '{}'); if (typeof s.on === 'boolean') st.on = s.on; if (s.sfx >= 0 && s.sfx <= 1) st.sfx = +s.sfx; if (s.amb >= 0 && s.amb <= 1) st.amb = +s.amb; } catch (e) {}
         const AC = window.AudioContext || window.webkitAudioContext;
@@ -9821,7 +9825,7 @@
         function play(kind, vol) {
             if (!st.on || silent()) { stats.blocked++; return false; }
             const now = performance.now();
-            if (last[kind] && now - last[kind] < COOLDOWN) { stats.blocked++; return false; }
+            if (last[kind] && now - last[kind] < (KIND_COOLDOWN[kind] || COOLDOWN)) { stats.blocked++; return false; }
             last[kind] = now;
             const url = pick(FILES[kind], kind);
             if (!url) return false;
@@ -9894,8 +9898,37 @@
         }
         function customBg() { try { return !!backgroundAudio; } catch (e) { return false; } }
         function liveMatch() { try { return simulationStarted && !matchFinished; } catch (e) { return false; } }
-        // Frases de esms_real (t515) de palo, larguero, paradón o «¡qué cerca!» (no «palo largo/corto» ni «y entra»).
-        const OOH_RE = /(¡\s*al palo|al larguero|¡\s*larguero|revienta el larguero|rozó el larguero|se estrella en el larguero|rozando el poste|base del poste|en la madera|parad[óo]n|¡\s*qu[ée] cerca)/i;
+        // S51: frases reales de esms_real (t515, language.dat y partidos). POST_RE = el balón golpea palo/larguero/madera
+        // («Se estrella en el palo», «¡Al larguero!», «Cruje el larguero»); no «palo largo/corto», «ajustar al palo» ni
+        // «por encima del larguero». NEAR_RE = ocasión clara fallada o salvada («rozando el poste», «¡Qué cerca!», «Sale rozando el palo. ¡Uy!»,
+        // paradones, manos milagrosas, salvadas sobre la línea, mano a mano ganado por el portero).
+        const POST_RE = /\b(?:pega|golpea|golpear|rebota|choca|chocado|impacta|estrella|estrellado|parar|cruje|da|toc[óo])(?![a-zñáéíóú])[^.!?¡¿]{0,14}?\b(?:palo|poste|larguero|travesa[ñn]o|madera)\b|(?:^|[¡.!]\s*)al (?:palo|poste|larguero)\b(?!\s+(?:largo|corto))|parte superior del larguero|los palos tambi[ée]n juegan|besa su palo|base del poste/i;
+        const NEAR_RE = /\broz[aóo](?![a-zñáéíóú])|rozando|lamiendo|a cent[íi]metros del|al lado del palo|qu[ée] cerca|estuvo cerca|parad[óo]n|parada (?:de la noche|del partido|de reflejos|espectacular|impresionante)|(?:vaya|gran|espectacular|sensacional|impresionante) parada|(?:mano|pierna) milagrosa|de milagro|milagrosamente|se impone en el mano a mano|punta de los dedos|vuela y desv|fuera! ¡incre[íi]ble/i;
+        const NOT_CHANCE_RE = /\bgol\b|go{2,}l|y entra|va a entrar|para dentro|ajust\w*\s+(?:el cuero\s+)?al palo|^(?:entra .+ por |cambio )|fuera de juego/i;
+        function classifyChance(text) {
+            const t = String(text || '').replace(/\s+/g, ' ').trim();
+            if (!t || NOT_CHANCE_RE.test(t)) return null;
+            if (POST_RE.test(t)) return 'post';
+            if (NEAR_RE.test(t)) return 'ooh';
+            return null;
+        }
+        // ¿Acaba en gol la jugada de esta frase? (mira las líneas siguientes hasta el próximo «Min.»): entonces no hay «Uyyy».
+        function playEndsInGoal(text) {
+            try {
+                if (typeof narrationLines === 'undefined' || !narrationLines) return false;
+                const t = String(text).trim().slice(0, 40), base = (typeof lineIndex === 'number') ? lineIndex : 0;
+                for (let i = Math.max(0, base - 3); i <= Math.min(narrationLines.length - 1, base + 1); i++) {
+                    if (!(narrationLines[i] || '').includes(t)) continue;
+                    for (let j = i + 1; j < Math.min(narrationLines.length, i + 7); j++) {
+                        const l = narrationLines[j] || '';
+                        if (/^\s*Min\.|Minuto de juego/.test(l)) return false;
+                        if (/(?:^|\s|¡)(?:gol|go{2,}l)\b/i.test(l)) return true;
+                    }
+                    return false;
+                }
+            } catch (e) {}
+            return false;
+        }
         let lastOohText = '';
         const api = {
             get enabled() { return st.on; }, get held() { return held > 0; }, get ambiencePlaying() { return !!ambSrc || !!(ambEl && !ambEl.paused); },
@@ -9908,9 +9941,19 @@
             goal(isAway) { let v = 1; try { if (isAway) v = Math.max(0.15, awayGoalVolume); } catch (e) {} return play('goal', v); },
             card() { return play('card'); },
             ooh() { return play('ooh'); },
+            sub() { return play('sub', 0.85); },
+            post() {   // S51: golpe metálico y, ~280 ms después, el «¡Uyyyy!» de la grada
+                if (!play('post')) return false;
+                setTimeout(() => { if (st.on && !silent()) { last.ooh = 0; play('ooh'); } }, 280);
+                return true;
+            },
+            classify: classifyChance,
             onNarration(text) {
                 if (!text || text === lastOohText || silent()) return;
-                if (OOH_RE.test(text) && !/y entra/i.test(text)) { lastOohText = text; play('ooh'); }
+                const kind = classifyChance(text);
+                if (!kind || playEndsInGoal(text)) return;
+                lastOohText = text;
+                if (kind === 'post') api.post(); else play('ooh');
             },
             ambienceIn: ambIn, ambienceOut: ambOut,
             hold(on) { held = Math.max(0, held + (on ? 1 : -1)); },
